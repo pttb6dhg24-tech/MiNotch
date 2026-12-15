@@ -6,6 +6,21 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Sin publicar]
 
+## [0.2.0] - 2026-12-15
+
+### Añadido
+- Vista compacta en reposo, como la Dynamic Island: carátula e indicador con música; anillo de progreso y minutos que quedan con un Pomodoro; carátula y anillo con los minutos con las dos cosas.
+- Gesto lateral con dos dedos sobre el notch para elegir qué se ve en reposo: todo, solo la música, solo el Pomodoro o nada.
+- Opción «Ocultar en pantalla completa» (pantalla completa de macOS), activada de serie.
+
+### Cambiado
+- El estado cerrado ya no cuelga por debajo del notch: la barra de 2 puntos del Pomodoro desaparece.
+- El fin del Pomodoro se avisa en el propio anillo, también a pantalla completa.
+- Con el notch cerrado, el Pomodoro despierta a la app una vez por minuto (cada segundo solo en el último minuto) en lugar de cada 15 segundos.
+
+### Corregido
+- Tras dormir el Mac, el Pomodoro se pone al día al despertar (y termina si acabó mientras dormía).
+
 ## [0.1.0] - 2026-12-15
 
 Primera versión.
@@ -22,5 +37,6 @@ Primera versión.
 - Opción «Abrir al iniciar sesión» en la barra de menús.
 - `./build.sh dmg` para generar la imagen de disco de cada versión.
 
-[Sin publicar]: https://github.com/pttb6dhg24-tech/MiNotch/compare/v0.1.0...HEAD
+[Sin publicar]: https://github.com/pttb6dhg24-tech/MiNotch/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/pttb6dhg24-tech/MiNotch/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/pttb6dhg24-tech/MiNotch/releases/tag/v0.1.0
