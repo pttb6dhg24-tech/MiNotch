@@ -23,6 +23,10 @@ final class AmbientSynth {
 
     private(set) var active: Set<AmbientSound> = []
 
+    /// Avisa cuando cambia la salida de audio con algo sonando. Quien lo recibe decide si
+    /// se puede seguir sonando por la salida nueva y, si es así, llama a `resume()`.
+    var onRouteChange: (() -> Void)?
+
     /// Volumen general 0…1, independiente del volumen del sistema.
     var volume: Double = 0.5 {
         didSet { state.master = Float(max(0, min(volume, 1))) }
@@ -37,7 +41,7 @@ final class AmbientSynth {
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, !self.active.isEmpty else { return }
-                self.rebuildAndStart()
+                if let onRouteChange = self.onRouteChange { onRouteChange() } else { self.resume() }
             }
         }
     }
@@ -56,6 +60,12 @@ final class AmbientSynth {
             state.setTarget(sound, 0, seconds: Self.fadeOut)
             if active.isEmpty { scheduleStop() }
         }
+    }
+
+    /// Vuelve a arrancar el motor tras un cambio de salida, si queda algo que deba sonar.
+    func resume() {
+        guard !active.isEmpty, !engine.isRunning else { return }
+        rebuildAndStart()
     }
 
     func stopAll() {
