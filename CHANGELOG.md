@@ -12,8 +12,11 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - Vista compacta en reposo, como la Dynamic Island: carátula e indicador con música; anillo de progreso y minutos que quedan con un Pomodoro; carátula y anillo con los minutos con las dos cosas.
 - Gesto lateral con dos dedos sobre el notch para elegir qué se ve en reposo: todo, solo la música, solo el Pomodoro o nada.
 - Opción «Ocultar en pantalla completa» (pantalla completa de macOS), activada de serie.
+- Al pasar el ratón el notch crece un poco para avisar de que reacciona; un clic lo despliega.
+- Opción «Abrir al pasar el ratón», desactivada de serie, para recuperar la apertura de la 0.1.0.
 
 ### Cambiado
+- El notch se abre con un clic en lugar de al pasar el ratón, para que el gesto lateral funcione.
 - El estado cerrado ya no cuelga por debajo del notch: la barra de 2 puntos del Pomodoro desaparece.
 - El fin del Pomodoro se avisa en el propio anillo, también a pantalla completa.
 - Con el notch cerrado, el Pomodoro despierta a la app una vez por minuto (cada segundo solo en el último minuto) en lugar de cada 15 segundos.

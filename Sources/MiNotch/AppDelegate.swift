@@ -15,11 +15,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
     private var toggleItem: NSMenuItem!
     private var fullScreenItem: NSMenuItem!
+    private var hoverItem: NSMenuItem!
+    private static let openOnHoverKey = "openOnHover"
     private static let hideInFullScreenKey = "hideInFullScreen"
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         UserDefaults.standard.register(defaults: [Self.hideInFullScreenKey: true])
         model.hideInFullScreen = UserDefaults.standard.bool(forKey: Self.hideInFullScreenKey)
+        model.openOnHover = UserDefaults.standard.bool(forKey: Self.openOnHoverKey) // falso si nunca se tocó
         controller = NotchController(model: model)
         // En la vista previa de depuración las fuentes reales no se arrancan: borrarían los
         // datos de ejemplo al instante.
@@ -74,6 +77,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(toggleItem)
 
         menu.addItem(.separator())
+        hoverItem = NSMenuItem(title: "Abrir al pasar el ratón", action: #selector(toggleOpenOnHover), keyEquivalent: "")
+        hoverItem.target = self
+        menu.addItem(hoverItem)
         fullScreenItem = NSMenuItem(title: "Ocultar en pantalla completa", action: #selector(toggleFullScreenHiding), keyEquivalent: "")
         fullScreenItem.target = self
         menu.addItem(fullScreenItem)
@@ -100,6 +106,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.activate(ignoringOtherApps: true)
             alert.runModal()
         }
+    }
+
+    @objc private func toggleOpenOnHover() {
+        model.openOnHover.toggle()
+        UserDefaults.standard.set(model.openOnHover, forKey: Self.openOnHoverKey)
     }
 
     @objc private func toggleFullScreenHiding() {
@@ -178,6 +189,7 @@ extension AppDelegate: NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         toggleItem.title = model.isExpanded ? "Cerrar el notch" : "Abrir el notch"
         fullScreenItem.state = model.hideInFullScreen ? .on : .off
+        hoverItem.state = model.openOnHover ? .on : .off
         // Se puede cambiar también desde Ajustes del Sistema: se relee al abrir el menú.
         loginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
     }

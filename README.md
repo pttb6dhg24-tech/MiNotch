@@ -21,7 +21,7 @@
   <img src="docs/captura.png" width="648" alt="MiNotch desplegado: canción, volumen, sonido ambiental y Pomodoro">
 </p>
 
-Utilidad nativa para el notch de los MacBook. En reposo no se ve: el notch sigue siendo el notch. Cuando algo suena o corre un Pomodoro, le salen dos alas pequeñas, como la Dynamic Island del iPhone; al pasar el ratón por encima (o con ⌥Espacio) se despliega con los controles de reproducción, el volumen del Mac, dos sonidos ambientales sintetizados en tiempo real y un temporizador Pomodoro.
+Utilidad nativa para el notch de los MacBook. En reposo no se ve: el notch sigue siendo el notch. Cuando algo suena o corre un Pomodoro, le salen dos alas pequeñas, como la Dynamic Island del iPhone. Al pasar el ratón por encima crece un poco para avisar de que reacciona; con un clic (o ⌥Espacio) se despliega con los controles de reproducción, el volumen del Mac, dos sonidos ambientales sintetizados en tiempo real y un temporizador Pomodoro.
 
 ## Índice
 
@@ -43,8 +43,8 @@ Utilidad nativa para el notch de los MacBook. En reposo no se ve: el notch sigue
   - Pomodoro: anillo de progreso a la izquierda y minutos que quedan a la derecha («24m»; el último minuto, en segundos). Naranja para concentrarse, verde para el descanso.
   - Las dos cosas: carátula a la izquierda y anillo con los minutos dentro a la derecha (el último minuto se lee «1»).
 - **Gesto lateral.** Deslizar dos dedos hacia un lado sobre el notch cambia lo que enseña en reposo: todo, solo la música, solo el Pomodoro o nada. Vuelve a lo automático cuando algo empieza o termina.
-- **Pantalla completa.** En una app o un vídeo a pantalla completa de macOS (el botón verde, o la pantalla completa de YouTube en Safari o Chrome) el notch cerrado no enseña nada; se puede desactivar. Pasar el ratón o ⌥Espacio lo siguen abriendo. Las apps que llenan la pantalla sin usar ese modo, como algunos juegos, no se detectan.
-- **Desplegado** (ratón encima 0,15 s, o ⌥Espacio):
+- **Pantalla completa.** En una app o un vídeo a pantalla completa de macOS (el botón verde, o la pantalla completa de YouTube en Safari o Chrome) el notch cerrado no enseña nada; se puede desactivar. Un clic en el notch o ⌥Espacio lo siguen abriendo. Las apps que llenan la pantalla sin usar ese modo, como algunos juegos, no se detectan.
+- **Desplegado** (clic en el notch, o ⌥Espacio):
   - Carátula, título y artista de lo que suena, con anterior, reproducir/pausa y siguiente.
   - Volumen del Mac, sincronizado en los dos sentidos: si se cambia con el teclado, la barra se mueve.
   - Lluvia y ruido marrón, sintetizados al vuelo (0 KB de audio), con su propio volumen.
@@ -124,7 +124,7 @@ defaults delete local.minotch
 
 | Acción | Cómo |
 |---|---|
-| Desplegar | Dejar el ratón sobre el notch 0,15 s, o ⌥Espacio |
+| Desplegar | Clic en el notch, o ⌥Espacio. Para que se abra solo con dejar el ratón encima 0,15 s: icono de la barra de menús → **Abrir al pasar el ratón** |
 | Recoger | Sacar el ratón, hacer clic fuera, o ⌥Espacio otra vez |
 | Cambiar lo que se ve en reposo | Dos dedos hacia un lado sobre el notch (trackpad o Magic Mouse) |
 | Pantalla completa | Icono de la barra de menús → **Ocultar en pantalla completa** (activado de serie) |
@@ -149,7 +149,9 @@ La ventana mide siempre lo mismo que el estado desplegado y la animación ocurre
 
 ### El ratón
 
-Cerrado, la ventana tiene `ignoresMouseEvents = true`: cualquier clic pasa a lo que haya debajo. Para saber si el cursor llega al notch se usa un monitor global de movimiento del ratón, que solo despierta a la app cuando el ratón se mueve y hace una comprobación de rectángulo. Si el cursor sigue encima pasados 0,15 s, se despliega y la ventana empieza a recibir el ratón.
+Cerrado, la ventana tiene `ignoresMouseEvents = true`: cualquier clic pasa a lo que haya debajo. Para saber si el cursor llega al notch se usa un monitor global de movimiento del ratón, que solo despierta a la app cuando el ratón se mueve y hace una comprobación de rectángulo. Con el cursor sobre el notch, este crece 6 puntos por lado y la ventana empieza a recibir el ratón, solo en esa zona: un clic lo despliega y el gesto lateral llega a MiNotch en lugar de a la app de debajo. Al salir, vuelve a dejarlo pasar todo.
+
+Abrir con un clic, y no al pasar el ratón, es lo que deja sitio al gesto: si el panel se abriera solo, el gesto casi nunca llegaría a tiempo. Quien prefiera abrir al pasar el ratón puede activarlo en el menú; entonces se despliega tras 0,15 s con el cursor encima.
 
 El gesto lateral se escucha solo mientras el cursor está sobre el notch: el resto del tiempo, desplazarse en otras apps no despierta a MiNotch. Solo cuentan los gestos con fases (trackpad o Magic Mouse), no la rueda de un ratón, y cada gesto hace un único cambio, con un toque háptico en el trackpad.
 
@@ -231,7 +233,7 @@ Sin dependencias externas.
 ## Problemas frecuentes
 
 **No aparece nada en el notch.**
-Es lo normal en reposo: sin música sonando ni Pomodoro en marcha no se dibuja nada. Pasa el ratón por el notch o pulsa ⌥Espacio. Si el Mac tiene la tapa cerrada con un monitor externo, no hay notch y el panel se oculta. Si hay algo sonando y aun así no se ve, puede que se ocultara con el gesto lateral (desliza de nuevo) o que estés a pantalla completa.
+Es lo normal en reposo: sin música sonando ni Pomodoro en marcha no se dibuja nada. Haz clic en el notch o pulsa ⌥Espacio. Si el Mac tiene la tapa cerrada con un monitor externo, no hay notch y el panel se oculta. Si hay algo sonando y aun así no se ve, puede que se ocultara con el gesto lateral (desliza de nuevo) o que estés a pantalla completa.
 
 **No sale lo que suena en el navegador u otra app.**
 Solo se reconoce lo que el propio macOS muestra en el Centro de control como «Ahora suena». Si ahí no aparece, MiNotch tampoco lo verá.
