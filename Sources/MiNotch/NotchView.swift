@@ -129,7 +129,7 @@ private struct ExpandedContent: View {
     var body: some View {
         HStack(alignment: .top, spacing: 16) {
             VStack(alignment: .leading, spacing: 12) {
-                MediaRow(nowPlaying: model.nowPlaying)
+                MediaRow(model: model)
                 AmbientControls()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -150,9 +150,10 @@ private struct ExpandedContent: View {
 }
 
 private struct MediaRow: View {
-    let nowPlaying: NowPlaying?
+    let model: NotchModel
 
     var body: some View {
+        let nowPlaying = model.nowPlaying
         HStack(spacing: 12) {
             ArtworkView(image: nowPlaying?.artwork, side: 44, radius: 8)
 
@@ -171,13 +172,16 @@ private struct MediaRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             HStack(spacing: 4) {
-                Button {} label: { Image(systemName: "backward.fill") }
+                Button { model.send(.previous) } label: { Image(systemName: "backward.fill") }
                     .buttonStyle(IconButtonStyle(size: 24, symbolSize: 11))
                     .accessibilityLabel("Anterior")
-                Button {} label: { Image(systemName: nowPlaying?.isPlaying == true ? "pause.fill" : "play.fill") }
+                Button { model.send(.playPause) } label: {
+                    Image(systemName: nowPlaying?.isPlaying == true ? "pause.fill" : "play.fill")
+                        .contentTransition(.symbolEffect(.replace))
+                }
                     .buttonStyle(IconButtonStyle(size: 28, symbolSize: 14))
                     .accessibilityLabel(nowPlaying?.isPlaying == true ? "Pausar" : "Reproducir")
-                Button {} label: { Image(systemName: "forward.fill") }
+                Button { model.send(.next) } label: { Image(systemName: "forward.fill") }
                     .buttonStyle(IconButtonStyle(size: 24, symbolSize: 11))
                     .accessibilityLabel("Siguiente")
             }

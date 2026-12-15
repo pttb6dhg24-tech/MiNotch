@@ -59,12 +59,15 @@ final class NotchModel {
     var notchSize = CGSize(width: 200, height: 32)
 
     var nowPlaying: NowPlaying?
+    /// Lo conecta `MediaController`; la vista solo pide órdenes.
+    @ObservationIgnored var mediaCommand: ((MediaCommand) -> Void)?
     /// Progreso 0…1 del Pomodoro en curso; `nil` si no hay ninguno.
     var focusProgress: Double?
 
     // MARK: - Geometría derivada
 
-    var hasWings: Bool { nowPlaying != nil }
+    /// Las alas solo aparecen mientras algo suena de verdad; en pausa el notch vuelve a su sitio.
+    var hasWings: Bool { nowPlaying?.isPlaying == true }
     var hasLip: Bool { focusProgress != nil }
 
     /// Sin música ni Pomodoro, en reposo no se dibuja nada.
@@ -82,6 +85,8 @@ final class NotchModel {
     }
 
     var shapeSize: CGSize { isExpanded ? openSize : closedSize }
+
+    func send(_ command: MediaCommand) { mediaCommand?(command) }
 
     /// Lienzo fijo de la ventana: cabe el estado abierto con sus curvas superiores.
     var canvasSize: CGSize {
