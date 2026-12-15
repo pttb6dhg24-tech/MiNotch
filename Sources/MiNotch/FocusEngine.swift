@@ -52,6 +52,8 @@ final class FocusEngine {
         model.ambientVolume = volume
         synth.volume = volume
 
+        synth.onRouteChange = { [weak self] in self?.outputChanged() }
+
         model.focusActions = FocusActions(
             toggleRun: { [weak self] in self?.toggleRun() },
             reset: { [weak self] in self?.reset() },
@@ -124,7 +126,8 @@ final class FocusEngine {
     }
 
     private func select(_ preset: FocusPreset) {
-        guard preset != model.focusPreset || !isRunning else { return }
+        // Pulsar la duración ya elegida no hace nada (antes reiniciaba un bloque en pausa).
+        guard preset != model.focusPreset, !isRunning else { return }
         model.focusPreset = preset
         defaults.set(preset.rawValue, forKey: Keys.preset)
         reset()
@@ -149,7 +152,14 @@ final class FocusEngine {
         tick = nil
         guard isRunning else { return }
         let interval: TimeInterval = panelOpen ? 1 : 15
-        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+        // Con el panel abierto, cada latido cae a medio segundo de un cambio de cifra: así un
+        // pequeño retraso nunca hace que un segundo se repita y el siguiente se salte.
+        var firstFire = Date().addingTimeInterval(interval)
+        if panelOpen, let endDate {
+            let fraction = endDate.timeIntervalSinceNow.truncatingRemainder(dividingBy: 1)
+            firstFire = Date().addingTimeInterval(fraction > 0.5 ? fraction - 0.5 : fraction + 0.5)
+        }
+        let timer = Timer(fire: firstFire, interval: interval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.updateRemaining()
                 self?.publishProgress()
@@ -207,6 +217,17 @@ final class FocusEngine {
         model.ambientActive = synth.active
     }
 
+    /// La salida de audio ha cambiado con algo sonando (auriculares que se desconectan, etc.).
+    /// Lo que puso el auto-ambiente nunca sigue por los altavoces del Mac.
+    private func outputChanged() {
+        if !autoStarted.isEmpty, OutputDevice.isBuiltInSpeaker() {
+            for sound in autoStarted { synth.setPlaying(sound, false) }
+            autoStarted.removeAll()
+            model.ambientActive = synth.active
+        }
+        synth.resume()
+    }
+
     private func stopAutoStartedAmbient() {
         for sound in autoStarted { synth.setPlaying(sound, false) }
         autoStarted.removeAll()
@@ -221,12 +242,35 @@ enum OutputDevice {
     /// (no se puede leer el dispositivo) también devuelve `true`: mejor callar que sonar.
     static func isBuiltInSpeaker() -> Bool {
         guard let device = defaultOutput() else { return true }
+        return mayUseBuiltInSpeaker(device)
+    }
 
+    private static func mayUseBuiltInSpeaker(_ device: AudioDeviceID) -> Bool {
         var transport: UInt32 = 0
         guard read(device, kAudioDevicePropertyTransportType, scope: kAudioObjectPropertyScopeGlobal, into: &transport)
         else { return true }
-        // Bluetooth, USB, HDMI, AirPlay…: no son los altavoces del Mac.
-        guard transport == kAudioDeviceTransportTypeBuiltIn else { return false }
+
+        switch transport {
+        case kAudioDeviceTransportTypeBuiltIn:
+            return isSpeakerSide(device)
+        case kAudioDeviceTransportTypeAggregate:
+            // «Salida múltiple» y dispositivos agregados: cuentan como altavoz si alguno de sus
+            // componentes lo es.
+            let parts = subDevices(of: device)
+            return parts.isEmpty || parts.contains(where: mayUseBuiltInSpeaker)
+        case kAudioDeviceTransportTypeUSB, kAudioDeviceTransportTypeBluetooth,
+             kAudioDeviceTransportTypeBluetoothLE, kAudioDeviceTransportTypeHDMI,
+             kAudioDeviceTransportTypeDisplayPort, kAudioDeviceTransportTypeAirPlay,
+             kAudioDeviceTransportTypeThunderbolt, kAudioDeviceTransportTypeFireWire,
+             kAudioDeviceTransportTypePCI:
+            return false
+        default:
+            // Virtuales (enrutadores de audio) o desconocidos: pueden acabar en los altavoces.
+            return true
+        }
+    }
+
+    private static func isSpeakerSide(_ device: AudioDeviceID) -> Bool {
 
         // Dispositivo integrado: puede ser el altavoz o la toma de auriculares. La fuente de
         // datos lo distingue ('ispk' altavoz interno, 'hdpn' auriculares).
@@ -235,8 +279,27 @@ enum OutputDevice {
             return source != fourCC("hdpn")
         }
         // En Apple Silicon la toma de auriculares es un dispositivo aparte sin fuente de datos.
-        return !deviceName(device).localizedCaseInsensitiveContains("headphone")
-            && !deviceName(device).localizedCaseInsensitiveContains("auricular")
+        // Su identificador no depende del idioma del sistema; el nombre sirve de respaldo.
+        let uid = stringProperty(device, kAudioDevicePropertyDeviceUID)
+        let name = stringProperty(device, kAudioObjectPropertyName)
+        let headphones = [uid, name].contains { text in
+            ["headphone", "auricular"].contains { text.localizedCaseInsensitiveContains($0) }
+        }
+        return !headphones
+    }
+
+    private static func subDevices(of device: AudioDeviceID) -> [AudioDeviceID] {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioAggregateDevicePropertyActiveSubDeviceList,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var size: UInt32 = 0
+        guard AudioObjectHasProperty(device, &address),
+              AudioObjectGetPropertyDataSize(device, &address, 0, nil, &size) == noErr, size > 0 else { return [] }
+        var ids = [AudioDeviceID](repeating: 0, count: Int(size) / MemoryLayout<AudioDeviceID>.size)
+        guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &ids) == noErr else { return [] }
+        return ids.filter { $0 != 0 }
     }
 
     private static func defaultOutput() -> AudioDeviceID? {
@@ -247,9 +310,9 @@ enum OutputDevice {
         return device
     }
 
-    private static func deviceName(_ device: AudioDeviceID) -> String {
+    private static func stringProperty(_ device: AudioDeviceID, _ selector: AudioObjectPropertySelector) -> String {
         var address = AudioObjectPropertyAddress(
-            mSelector: kAudioObjectPropertyName,
+            mSelector: selector,
             mScope: kAudioObjectPropertyScopeGlobal,
             mElement: kAudioObjectPropertyElementMain
         )
