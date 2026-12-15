@@ -6,6 +6,8 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Sin publicar]
 
+## [0.3.0] - 2026-12-15
+
 ### Añadido
 - Las barras de la música se mueven mientras suena, del color de la carátula, como en el iPhone; en pausa se quedan como puntos. Con «Reducir movimiento», quietas.
 - El anillo del Pomodoro avanza de forma continua en lugar de a saltos de un minuto.
@@ -16,7 +18,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - Las dos animaciones las ejecuta Core Animation en el servidor de ventanas: la app no trabaja en cada fotograma. Las barras van a 30 fotogramas por segundo y el anillo a unos pocos.
 
 ### Corregido
-- Al pausar desde el notch, la música se veía parar, arrancar y volver a parar. Música avisa dos veces al cambiar de estado y el primer aviso aún lleva el estado anterior; el segundo puede tardar más de lo que se esperaba (hasta unos 220 ms). Ahora lo pedido desde el notch se mantiene hasta que la fuente lo confirma (o 5 s, si no llega).
+- Al pausar desde el notch, la música se veía parar, arrancar y volver a parar. Música avisa dos veces al cambiar de estado y el primer aviso aún lleva el estado anterior; el segundo puede tardar más de lo que se esperaba (hasta unos 230 ms). Ahora lo pedido desde el notch se mantiene hasta que la fuente lo confirma (o 5 s, si no llega).
 - Con Música, el botón de reproducir/pausa ya no manda «alternar» sino el estado concreto (reproducir o pausar). Música ignora «reproducir» si llega antes de unos 0,3 s tras una pausa: con dos pulsaciones rápidas la segunda se perdía y el notch quedaba al revés de lo que sonaba. Ahora, si al segundo no ha confirmado, se le vuelve a pedir una vez (salvo que entretanto se haya cambiado desde fuera del notch, que entonces manda).
 - Con algunas canciones de las emisoras de Apple Music no salía la carátula: no la llevan dentro, o la reciben más tarde, y AppleScript no tiene ninguna que dar. Ahora, en ese caso, se descarga de los servidores de imágenes de Apple, la misma dirección que Música anuncia al sistema, y solo si la canción coincide con la que suena. Además, la carátula que se lee por AppleScript se comprueba con el nombre de la canción, para no enseñar la de la anterior si Música aún no ha cambiado de pista.
 - Una misma canción de Música tenía dos identidades según llegara por aviso o por AppleScript, así que al primer aviso tras arrancar o despertar parecía otra pista: la carátula se borraba y se volvía a cargar. Ahora ambas vías la identifican por título, artista y álbum.
@@ -55,6 +57,7 @@ Primera versión.
 - Opción «Abrir al iniciar sesión» en la barra de menús.
 - `./build.sh dmg` para generar la imagen de disco de cada versión.
 
-[Sin publicar]: https://github.com/pttb6dhg24-tech/MiNotch/compare/v0.2.0...HEAD
+[Sin publicar]: https://github.com/pttb6dhg24-tech/MiNotch/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/pttb6dhg24-tech/MiNotch/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/pttb6dhg24-tech/MiNotch/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/pttb6dhg24-tech/MiNotch/releases/tag/v0.1.0

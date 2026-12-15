@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/versi%C3%B3n-0.2.0-1d1d1f" alt="Versión 0.2.0">
+  <img src="https://img.shields.io/badge/versi%C3%B3n-0.3.0-1d1d1f" alt="Versión 0.3.0">
   <img src="https://img.shields.io/badge/macOS-14%2B-1d1d1f" alt="macOS 14 o posterior">
   <img src="https://img.shields.io/badge/Apple%20Silicon-arm64-1d1d1f" alt="Apple Silicon">
   <img src="https://img.shields.io/badge/Swift-5.9-f05138" alt="Swift 5.9">
