@@ -23,9 +23,12 @@ enum NotchMetrics {
     static let shadowMargin: CGFloat = 24
 
     static let spring = Animation.spring(response: 0.30, dampingFraction: 0.86)
-    /// Lo que crece cada lado al pasar el ratón: avisa de que se puede pulsar o deslizar.
-    static let peekGrowth: CGFloat = 6
-    static let peekSpring = Animation.spring(response: 0.22, dampingFraction: 0.78)
+    /// Al pasar el ratón crece hacia los lados y un poco hacia abajo, y se redondea más: se
+    /// nota que hay algo que pulsar o deslizar. Solo mientras el cursor está encima.
+    static let peekGrowth: CGFloat = 12
+    static let peekDrop: CGFloat = 6
+    static let peekBottomRadius: CGFloat = 12
+    static let peekSpring = Animation.spring(response: 0.26, dampingFraction: 0.72)
 }
 
 /// Órdenes del volumen del sistema. Las conecta `SystemVolume`.
@@ -223,10 +226,12 @@ final class NotchModel {
     /// Sin nada que enseñar, en reposo no se dibuja nada.
     var isIdle: Bool { !isExpanded && !isCollapsing && !isPeeking && !isUnpeeking && compactLayout == .none }
 
-    /// El estado cerrado mide exactamente lo que el notch de alto: nunca invade las ventanas.
+    /// En reposo mide lo que el notch de alto y nunca invade las ventanas; solo con el cursor
+    /// encima baja unos puntos, como respuesta al ratón.
     var closedSize: CGSize {
         let peek = isPeeking ? NotchMetrics.peekGrowth : 0
-        return CGSize(width: notchSize.width + (wingWidth + peek) * 2, height: notchSize.height)
+        return CGSize(width: notchSize.width + (wingWidth + peek) * 2,
+                      height: notchSize.height + (isPeeking ? NotchMetrics.peekDrop : 0))
     }
 
     /// Zona donde se reconoce el gesto lateral: el notch con alas aunque estén ocultas, para

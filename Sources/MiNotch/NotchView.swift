@@ -11,7 +11,8 @@ struct NotchView: View {
         let size = model.shapeSize
         let shape = NotchShape(
             topRadius: expanded ? NotchMetrics.openTopRadius : NotchMetrics.closedTopRadius,
-            bottomRadius: expanded ? NotchMetrics.openBottomRadius : NotchMetrics.closedBottomRadius
+            bottomRadius: expanded ? NotchMetrics.openBottomRadius
+                : (model.isPeeking ? NotchMetrics.peekBottomRadius : NotchMetrics.closedBottomRadius)
         )
 
         ZStack(alignment: .top) {
@@ -22,9 +23,11 @@ struct NotchView: View {
                 // toca el borde superior, donde se funde con el bisel.
                 .shadow(color: .black.opacity(expanded ? 0.45 : 0), radius: 14, y: 6)
                 .overlay {
-                    if expanded {
+                    // Abierto, o con el cursor encima: así se distingue también sobre una barra
+                    // de menús oscura, donde negro sobre negro no se vería.
+                    if expanded || model.isPeeking {
                         NotchShape(topRadius: shape.topRadius, bottomRadius: shape.bottomRadius, closed: false)
-                            .stroke(Color.white.opacity(0.14), lineWidth: 0.5)
+                            .stroke(Color.white.opacity(expanded ? 0.14 : 0.18), lineWidth: 0.5)
                             .transition(.opacity)
                     }
                 }
@@ -81,7 +84,18 @@ private struct ClosedContent: View {
         }
         .id(layout)
         .transition(.opacity.animation(.easeOut(duration: 0.15)))
-        .frame(width: model.closedSize.width, height: model.notchSize.height)
+        // Centrado en lo que mida: al crecer, el contenido baja con la silueta.
+        .frame(width: model.closedSize.width, height: model.closedSize.height)
+        .overlay(alignment: .bottom) {
+            // Agarre, como el de las hojas de iOS: se puede pulsar.
+            if model.isPeeking {
+                Capsule()
+                    .fill(.white.opacity(0.35))
+                    .frame(width: 28, height: 3)
+                    .padding(.bottom, 3)
+                    .transition(.opacity)
+            }
+        }
     }
 
     @ViewBuilder
