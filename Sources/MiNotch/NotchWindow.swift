@@ -91,7 +91,11 @@ final class NotchController {
     private let fullScreen = FullScreenWatcher()
     private var clickMonitor: Any?
     private var localClickMonitor: Any?
-    private var closedClickMonitor: Any?
+    private var pressMonitor: Any?
+    /// Pulsación en curso sobre el notch cerrado: dónde empezó y si ya hizo un cambio.
+    private var press: (start: CGPoint, changed: Bool)?
+    private static let dragCommit: CGFloat = 30
+    private static let clickSlop: CGFloat = 6
     private var peekGeneration = 0
     private var expandWork: DispatchWorkItem?
     private var collapseWork: DispatchWorkItem?
@@ -116,12 +120,13 @@ final class NotchController {
             self, selector: #selector(screensChanged),
             name: NSApplication.didChangeScreenParametersNotification, object: nil
         )
-        // Un clic sobre el notch cerrado (la ventana solo recibe el ratón con el cursor encima).
-        closedClickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
-            guard let self, event.window === self.panel, !self.model.isExpanded,
-                  self.overClosed(NSEvent.mouseLocation) else { return event }
-            self.setExpanded(true)
-            return nil
+        // Pulsar sobre el notch cerrado (la ventana solo recibe el ratón con el cursor encima):
+        // soltar sin moverse lo abre; arrastrar hacia un lado cambia lo que enseña.
+        pressMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]
+        ) { [weak self] event in
+            guard let self else { return event }
+            return self.handlePress(event) ? nil : event
         }
         observeZone()
         fullScreen.onChange = { [weak self] value in
@@ -211,6 +216,13 @@ final class NotchController {
     }
 
     private func mouseMoved() {
+        // Mientras se arrastra el notch cerrado, la pulsación manda. Si el botón ya no está
+        // pulsado es que el «soltar» no llegó: se da por terminada.
+        if press != nil {
+            guard NSEvent.pressedMouseButtons & 1 == 0 else { return }
+            press = nil
+            withAnimation(NotchMetrics.peekSpring) { model.dragOffset = 0 }
+        }
         let point = NSEvent.mouseLocation
         let nearNotch = overGestureZone(point)
         // El gesto solo se escucha con el cursor sobre el notch: el resto del tiempo, desplazarse
@@ -265,7 +277,9 @@ final class NotchController {
     /// el ratón se mueva (un gesto, una pausa desde el teclado, el fin del aviso) o al cerrarse
     /// el panel con el cursor encima: si no, un clic quieto se perdería o atravesaría el notch.
     private func refreshPeek() {
-        guard !model.isExpanded, geometry != nil else { return }
+        // Con el botón pulsado no se toca nada: el notch no encoge a mitad de un arrastre. Al
+        // soltar se vuelve a mirar.
+        guard !model.isExpanded, geometry != nil, press == nil else { return }
         setPeeking(overClosed(NSEvent.mouseLocation))
     }
 
@@ -328,11 +342,17 @@ final class NotchController {
         guard abs(swipeX) >= 40, abs(swipeX) > abs(swipeY) * 2 else { return }
 
         swipeDone = true // un gesto, un cambio
-        // Si el cambio no se vería (nada que alternar, aviso de fin, pantalla completa), el
-        // gesto no toca nada: ni cierra el panel ni bloquea el paso del ratón.
-        guard model.canCycleCompact else { return }
         // Con el desplazamiento natural los dedos y el contenido van en el mismo sentido.
         let fingersRight = event.isDirectionInvertedFromDevice ? swipeX > 0 : swipeX < 0
+        cycleCompact(forward: fingersRight)
+    }
+
+    /// Cambio de lo que enseña el notch en reposo, por gesto o por arrastre. Si el cambio no
+    /// se vería (nada que alternar, aviso de fin, pantalla completa), no toca nada: ni cierra
+    /// el panel ni bloquea el paso del ratón.
+    @discardableResult
+    private func cycleCompact(forward: Bool) -> Bool {
+        guard model.canCycleCompact else { return false }
         if model.isExpanded { setExpanded(false) }
         expandWork?.cancel()
         expandWork = nil
@@ -340,10 +360,56 @@ final class NotchController {
         hoverSuppressed = true
 
         var changed = false
-        withAnimation(NotchMetrics.spring) { changed = model.cycleCompact(forward: fingersRight) }
+        withAnimation(NotchMetrics.spring) { changed = model.cycleCompact(forward: forward) }
         refreshPeek()
         if changed {
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        }
+        return changed
+    }
+
+    // MARK: - Clic y arrastre
+
+    /// Devuelve `true` si la pulsación era para el notch cerrado (y no debe seguir su camino).
+    private func handlePress(_ event: NSEvent) -> Bool {
+        let point = NSEvent.mouseLocation
+        switch event.type {
+        case .leftMouseDown:
+            guard event.window === panel, !model.isExpanded, overClosed(point) else { return false }
+            press = (point, false)
+            expandWork?.cancel()
+            expandWork = nil
+            return true
+
+        case .leftMouseDragged:
+            guard let current = press else { return false }
+            let dx = point.x - current.start.x
+            let dy = point.y - current.start.y
+            // Resistencia elástica: sigue al ratón, cada vez menos, hasta 14 pt.
+            let offset = 14 * tanh(dx / 40)
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { model.dragOffset = offset }
+            if !current.changed, abs(dx) >= Self.dragCommit, abs(dx) > abs(dy) {
+                press?.changed = true
+                cycleCompact(forward: dx > 0)
+            }
+            return true
+
+        case .leftMouseUp:
+            guard let current = press else { return false }
+            press = nil
+            withAnimation(NotchMetrics.peekSpring) { model.dragOffset = 0 }
+            let moved = hypot(point.x - current.start.x, point.y - current.start.y)
+            if !current.changed && moved <= Self.clickSlop {
+                setExpanded(true)
+            } else {
+                refreshPeek() // arrastre sin cambio o que salió de la zona: el ratón decide
+            }
+            return true
+
+        default:
+            return false
         }
     }
 
@@ -439,6 +505,11 @@ final class NotchController {
         pinned = false
         hoverSuppressed = false
         if expanded {
+            // Abierto (también con el atajo a mitad de una pulsación), un arrastre ya no cuenta.
+            press = nil
+            var still = Transaction()
+            still.disablesAnimations = true
+            withTransaction(still) { model.dragOffset = 0 }
             // Al recogerse, el ratón decide de nuevo (ver el final de esta función).
             peekGeneration += 1
             model.isPeeking = false
