@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import ServiceManagement
 import SwiftUI
 
 @MainActor
@@ -7,6 +8,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let model = NotchModel()
     private var controller: NotchController!
     private var media: MediaController!
+    private var focus: FocusEngine!
+    private var loginItem: NSMenuItem!
     private var hotKey: GlobalHotKey?
     private var statusItem: NSStatusItem!
     private var toggleItem: NSMenuItem!
@@ -14,7 +17,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         controller = NotchController(model: model)
         media = MediaController(model: model)
-        controller.onExpandedChange = { [weak self] open in self?.media.setPanelOpen(open) }
+        focus = FocusEngine(model: model)
+        controller.onExpandedChange = { [weak self] open in
+            self?.media.setPanelOpen(open)
+            self?.focus.setPanelOpen(open)
+        }
         let hotKey = GlobalHotKey(keyCode: kVK_Space, modifiers: optionKey) { [weak self] in
             self?.controller.toggleFromShortcut()
         }
@@ -32,6 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         media?.shutdown()
+        focus?.shutdown()
     }
 
     // MARK: - Barra de menús
@@ -50,9 +58,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(toggleItem)
 
         menu.addItem(.separator())
+        loginItem = NSMenuItem(title: "Abrir al iniciar sesión", action: #selector(toggleLoginItem), keyEquivalent: "")
+        loginItem.target = self
+        menu.addItem(loginItem)
+
+        menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Salir de MiNotch", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         menu.delegate = self
         statusItem.menu = menu
+    }
+
+    @objc private func toggleLoginItem() {
+        let service = SMAppService.mainApp
+        do {
+            if service.status == .enabled { try service.unregister() } else { try service.register() }
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "No se pudo cambiar el inicio automático"
+            alert.informativeText = "Comprueba que MiNotch está en la carpeta Aplicaciones. "
+                + "También puedes gestionarlo en Ajustes del Sistema → General → Ítems de inicio.\n\n"
+                + error.localizedDescription
+            NSApp.activate(ignoringOtherApps: true)
+            alert.runModal()
+        }
     }
 
     @objc private func toggleNotch() {
@@ -93,5 +121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 extension AppDelegate: NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         toggleItem.title = model.isExpanded ? "Cerrar el notch" : "Abrir el notch"
+        // Se puede cambiar también desde Ajustes del Sistema: se relee al abrir el menú.
+        loginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
     }
 }

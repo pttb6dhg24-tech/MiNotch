@@ -18,7 +18,20 @@ enum NotchMetrics {
     /// Alto del contenido desplegado, sin contar la franja que ocupa el notch físico.
     static let openContentHeight: CGFloat = 124
 
+    /// Espacio alrededor del panel abierto para su sombra.
+    static let shadowMargin: CGFloat = 24
+
     static let spring = Animation.spring(response: 0.30, dampingFraction: 0.86)
+}
+
+/// Órdenes del Pomodoro y del sonido ambiental. Las conecta `FocusEngine`.
+struct FocusActions {
+    var toggleRun: () -> Void = {}
+    var reset: () -> Void = {}
+    var select: (FocusPreset) -> Void = { _ in }
+    var setAutoAmbient: (Bool) -> Void = { _ in }
+    var toggleSound: (AmbientSound) -> Void = { _ in }
+    var setVolume: (Double) -> Void = { _ in }
 }
 
 /// Posición del notch físico de una pantalla, en coordenadas globales de AppKit.
@@ -63,12 +76,22 @@ final class NotchModel {
     @ObservationIgnored var mediaCommand: ((MediaCommand) -> Void)?
     /// Progreso 0…1 del Pomodoro en curso; `nil` si no hay ninguno.
     var focusProgress: Double?
+    var focusPreset: FocusPreset = .focus25
+    var focusRemaining: TimeInterval = FocusPreset.focus25.seconds
+    var focusRunning = false
+    /// Sube en uno al terminar cada Pomodoro: dispara el pulso visual.
+    var focusPulse = 0
+    var isPulsing = false
+    var autoAmbient = false
+    var ambientActive: Set<AmbientSound> = []
+    var ambientVolume = 0.5
+    @ObservationIgnored var focusActions = FocusActions()
 
     // MARK: - Geometría derivada
 
     /// Las alas solo aparecen mientras algo suena de verdad; en pausa el notch vuelve a su sitio.
     var hasWings: Bool { nowPlaying?.isPlaying == true }
-    var hasLip: Bool { focusProgress != nil }
+    var hasLip: Bool { focusProgress != nil || isPulsing }
 
     /// Sin música ni Pomodoro, en reposo no se dibuja nada.
     var isIdle: Bool { !isExpanded && !isCollapsing && !hasWings && !hasLip }
@@ -88,8 +111,11 @@ final class NotchModel {
 
     func send(_ command: MediaCommand) { mediaCommand?(command) }
 
-    /// Lienzo fijo de la ventana: cabe el estado abierto con sus curvas superiores.
+    /// Lienzo fijo de la ventana: cabe el estado abierto con sus curvas superiores y su sombra.
     var canvasSize: CGSize {
-        CGSize(width: openSize.width + NotchMetrics.openTopRadius * 2, height: openSize.height)
+        CGSize(
+            width: openSize.width + NotchMetrics.openTopRadius * 2 + NotchMetrics.shadowMargin * 2,
+            height: openSize.height + NotchMetrics.shadowMargin
+        )
     }
 }

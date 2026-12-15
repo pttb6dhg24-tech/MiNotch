@@ -17,12 +17,14 @@ struct NotchView: View {
         ZStack(alignment: .top) {
             shape
                 .fill(Color.black)
+                // Al desplegarse, una sombra suave lo despega del contenido de debajo y un filo
+                // claro muy fino dibuja el contorno sobre fondos oscuros. Ninguno de los dos
+                // toca el borde superior, donde se funde con el bisel.
+                .shadow(color: .black.opacity(expanded ? 0.45 : 0), radius: 14, y: 6)
                 .overlay {
-                    // Borde casi imperceptible solo al desplegarse: lo separa de un fondo oscuro
-                    // sin dibujar una línea por arriba, donde se funde con el bisel.
                     if expanded {
                         NotchShape(topRadius: shape.topRadius, bottomRadius: shape.bottomRadius, closed: false)
-                            .stroke(Color.white.opacity(0.08), lineWidth: 0.5)
+                            .stroke(Color.white.opacity(0.14), lineWidth: 0.5)
                             .transition(.opacity)
                     }
                 }
@@ -80,7 +82,11 @@ private struct ClosedContent: View {
                 .transition(.opacity)
             }
 
-            if let progress = model.focusProgress {
+            if model.isPulsing {
+                PulseLip(width: size.width - 24)
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                    .padding(.bottom, 1)
+            } else if let progress = model.focusProgress {
                 FocusLip(progress: progress, width: size.width - 24)
                     .frame(maxHeight: .infinity, alignment: .bottom)
                     .padding(.bottom, 1)
@@ -121,6 +127,21 @@ private struct FocusLip: View {
     }
 }
 
+/// Fin del Pomodoro: la barra se ilumina y se apaga dos veces. Sin sonido.
+private struct PulseLip: View {
+    let width: CGFloat
+
+    var body: some View {
+        Capsule()
+            .fill(.white)
+            .frame(width: width, height: 2)
+            .phaseAnimator([0.15, 1.0]) { content, phase in
+                content.opacity(phase)
+            } animation: { _ in .easeInOut(duration: 0.6) }
+            .accessibilityLabel("Pomodoro terminado")
+    }
+}
+
 // MARK: - Abierto
 
 private struct ExpandedContent: View {
@@ -130,7 +151,7 @@ private struct ExpandedContent: View {
         HStack(alignment: .top, spacing: 16) {
             VStack(alignment: .leading, spacing: 12) {
                 MediaRow(model: model)
-                AmbientControls()
+                AmbientControls(model: model)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -139,7 +160,7 @@ private struct ExpandedContent: View {
                 .frame(width: 0.5)
                 .padding(.vertical, 2)
 
-            FocusPanel()
+            FocusPanel(model: model)
                 .frame(width: 188)
         }
         .padding(.horizontal, 20)
@@ -191,23 +212,28 @@ private struct MediaRow: View {
     }
 }
 
-/// Lluvia y ruido marrón con su volumen. El motor de audio llega en el paso 3.
+/// Lluvia y ruido marrón con su volumen (independiente del volumen del sistema).
 private struct AmbientControls: View {
+    let model: NotchModel
 
     var body: some View {
+        let actions = model.focusActions
+        let anyOn = !model.ambientActive.isEmpty
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Button {} label: { ChipLabel(symbol: "cloud.rain.fill", text: "Lluvia") }
-                Button {} label: { ChipLabel(symbol: "waveform", text: "Ruido marrón") }
+                Button { actions.toggleSound(.rain) } label: { ChipLabel(symbol: "cloud.rain.fill", text: "Lluvia") }
+                    .buttonStyle(ChipButtonStyle(isOn: model.ambientActive.contains(.rain)))
+                Button { actions.toggleSound(.brown) } label: { ChipLabel(symbol: "waveform", text: "Ruido marrón") }
+                    .buttonStyle(ChipButtonStyle(isOn: model.ambientActive.contains(.brown)))
             }
-            .buttonStyle(ChipButtonStyle(isOn: false))
             .frame(height: 22)
 
             HStack(spacing: 8) {
                 Image(systemName: "speaker.fill")
                     .font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.4))
-                ThinSlider(value: .constant(0.5))
+                ThinSlider(value: Binding(get: { model.ambientVolume }, set: { actions.setVolume($0) }))
+                    .opacity(anyOn ? 1 : 0.5)
                     .accessibilityLabel("Volumen del sonido ambiental")
                 Image(systemName: "speaker.wave.3.fill")
                     .font(.system(size: 9, weight: .semibold))
@@ -215,40 +241,56 @@ private struct AmbientControls: View {
             }
             .frame(height: 14)
         }
-        .disabled(true)
     }
 }
 
-/// Pomodoro. La lógica (FocusEngine) llega en el paso 3.
+/// Pomodoro: tiempo restante, iniciar/pausar, reiniciar, duración y auto-ambiente.
 private struct FocusPanel: View {
+    let model: NotchModel
+
+    private static func format(_ seconds: TimeInterval) -> String {
+        let total = max(0, Int(seconds))
+        return String(format: "%02d:%02d", total / 60, total % 60)
+    }
 
     var body: some View {
+        let actions = model.focusActions
+        let preset = model.focusPreset
+        let started = model.focusProgress != nil
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 8) {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("Enfoque")
+                    Text(preset.isBreak ? "Descanso" : "Enfoque")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.white.opacity(0.5))
-                    Text("25:00")
+                    Text(Self.format(model.focusRemaining))
                         .font(.system(size: 26, weight: .medium))
                         .monospacedDigit()
-                        .foregroundStyle(.white.opacity(0.95))
+                        .foregroundStyle(.white.opacity(started && !model.focusRunning ? 0.55 : 0.95))
+                        .contentTransition(.numericText(countsDown: true))
+                        .animation(.easeOut(duration: 0.2), value: model.focusRemaining)
                 }
                 Spacer(minLength: 0)
-                Button {} label: { Image(systemName: "arrow.counterclockwise") }
+                Button { actions.reset() } label: { Image(systemName: "arrow.counterclockwise") }
                     .buttonStyle(IconButtonStyle(size: 24, symbolSize: 11))
+                    .disabled(!started)
                     .accessibilityLabel("Reiniciar")
-                Button {} label: { Image(systemName: "play.fill") }
-                    .buttonStyle(IconButtonStyle(size: 28, symbolSize: 13, filled: true))
-                    .accessibilityLabel("Iniciar")
+                Button { actions.toggleRun() } label: {
+                    Image(systemName: model.focusRunning ? "pause.fill" : "play.fill")
+                        .contentTransition(.symbolEffect(.replace))
+                }
+                .buttonStyle(IconButtonStyle(size: 28, symbolSize: 13, filled: true))
+                .accessibilityLabel(model.focusRunning ? "Pausar" : "Iniciar")
             }
             .frame(height: 44)
 
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 4) {
-                    ForEach(["25m", "50m", "5m"], id: \.self) { preset in
-                        Button {} label: { Text(preset).monospacedDigit() }
-                            .buttonStyle(ChipButtonStyle(isOn: preset == "25m"))
+                    ForEach(FocusPreset.allCases) { option in
+                        Button { actions.select(option) } label: { Text(option.label).monospacedDigit() }
+                            .buttonStyle(ChipButtonStyle(isOn: option == preset))
+                            .disabled(model.focusRunning && option != preset)
+                            .accessibilityLabel(option.isBreak ? "Descanso de 5 minutos" : "Enfoque de \(option.rawValue) minutos")
                     }
                 }
                 .frame(height: 22)
@@ -257,13 +299,16 @@ private struct FocusPanel: View {
                     Text("Auto-ambiente")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.white.opacity(0.55))
+                        .help("Al empezar un enfoque, pone el último sonido ambiental. Nunca por los altavoces del Mac: solo con auriculares o altavoces externos.")
                     Spacer(minLength: 0)
-                    MiniSwitch(isOn: .constant(false), label: "Auto-ambiente")
+                    MiniSwitch(
+                        isOn: Binding(get: { model.autoAmbient }, set: { actions.setAutoAmbient($0) }),
+                        label: "Auto-ambiente"
+                    )
                 }
                 .frame(height: 14)
             }
         }
-        .disabled(true)
     }
 }
 
