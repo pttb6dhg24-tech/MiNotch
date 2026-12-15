@@ -118,8 +118,15 @@ final class MediaController {
         })
 
         universal.onChange = { [weak self] track in
-            self?.externalTrack = track
-            self?.publish()
+            guard let self else { return }
+            let hadExternal = self.externalTrack != nil
+            self.externalTrack = track
+            self.publish()
+            // Mientras otra app ocupaba «lo que suena» del sistema (un vídeo en pausa), la
+            // carátula de Música por la red no se podía leer. Al quedar libre, se vuelve a pedir.
+            if hadExternal, track == nil, let shown = self.shown, shown.source == .music, self.artwork == nil {
+                self.loadArtwork(for: shown, retries: 3)
+            }
         }
         universal.start()
         refreshMusic()
@@ -309,7 +316,7 @@ final class MediaController {
             }
         }
         switch track.source {
-        case .music: AppleMusic.fetchArtwork(completion)
+        case .music: AppleMusic.fetchArtwork(title: track.title, completion)
         case .app: UniversalNowPlaying.fetchArtwork(completion)
         }
     }
@@ -432,14 +439,34 @@ enum AppleMusic {
         }
     }
 
-    static func fetchArtwork(_ completion: @escaping @MainActor (NSImage?) -> Void) {
+    /// Carátula de la canción `title`. Primero la que lleva la pista dentro; algunas de
+    /// emisoras (pistas de tipo URL) no traen ninguna, o la reciben más tarde, y entonces se usa
+    /// la que Música anuncia al sistema, que está en los servidores de imágenes de Apple (ver
+    /// `UniversalNowPlaying.fetchMusicRemoteArtwork`). `nil` si aún no está: quien llama
+    /// reintenta. Se comprueba el nombre para no poner la carátula de la canción anterior si
+    /// Música aún no ha cambiado de pista.
+    static func fetchArtwork(title: String, _ completion: @escaping @MainActor (NSImage?) -> Void) {
         guard isRunning else { Task { @MainActor in completion(nil) }; return }
         queue.async {
-            var image: NSImage?
-            if let data = execute("return raw data of artwork 1 of current track")?.data, !data.isEmpty {
-                image = MediaController.thumbnail(from: data)
+            let result = execute("""
+                set t to current track
+                set n to name of t
+                try
+                    return {n, raw data of artwork 1 of t}
+                on error
+                    return {n}
+                end try
+                """)
+            guard result?.atIndex(1)?.stringValue == title else {
+                Task { @MainActor in completion(nil) }
+                return
             }
-            Task { @MainActor in completion(image) }
+            if let data = result?.atIndex(2)?.data, !data.isEmpty,
+               let image = MediaController.thumbnail(from: data) {
+                Task { @MainActor in completion(image) }
+                return
+            }
+            UniversalNowPlaying.fetchMusicRemoteArtwork(title: title, completion)
         }
     }
 

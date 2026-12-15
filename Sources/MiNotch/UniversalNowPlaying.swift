@@ -25,11 +25,11 @@ final class UniversalNowPlaying {
     private var buffer = Data()
     private var stopped = false
 
-    private static let osascript = URL(fileURLWithPath: "/usr/bin/osascript")
+    nonisolated private static let osascript = URL(fileURLWithPath: "/usr/bin/osascript")
     private static let intervalFile = FileManager.default.temporaryDirectory
         .appendingPathComponent("local.minotch.media-interval")
 
-    private static let preamble = """
+    nonisolated private static let preamble = """
         ObjC.import("Foundation");
         $.NSBundle.bundleWithPath("/System/Library/PrivateFrameworks/MediaRemote.framework").load;
 
@@ -212,6 +212,92 @@ final class UniversalNowPlaying {
             } catch {}
             Task { @MainActor in completion(image) }
         }
+    }
+
+    // MARK: - Carátula de Música en la red
+
+    nonisolated private static let musicArtworkScript = preamble + """
+        const R = $.NSClassFromString("MRNowPlayingRequest");
+        const P = "kMRMediaRemoteNowPlayingInfo";
+        function str(i, k) { try { const v = i.valueForKey(P + k); return v.isNil() ? "" : String(ObjC.unwrap(v)); } catch (e) { return ""; } }
+        let o = {};
+        try {
+          const client = R.localNowPlayingPlayerPath.client;
+          let app = "";
+          try { app = ObjC.unwrap(client.parentApplicationBundleIdentifier) || ""; } catch (e) {}
+          if (!app) { try { app = ObjC.unwrap(client.bundleIdentifier) || ""; } catch (e) {} }
+          const i = R.localNowPlayingItem.nowPlayingInfo;
+          o = { app: app, title: str(i, "Title"), artwork: str(i, "ArtworkIdentifier") };
+        } catch (e) {}
+        JSON.stringify(o);
+        """
+
+    nonisolated private static let artworkSession: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 8
+        configuration.timeoutIntervalForResource = 10
+        return URLSession(configuration: configuration)
+    }()
+
+    /// Carátula de las canciones de Música que no la llevan dentro (algunas de emisoras, o
+    /// todavía no). Para esas, Música no la da como imagen ni por AppleScript ni al sistema:
+    /// solo anuncia su dirección en los servidores de imágenes de Apple (`mzstatic.com`), que es
+    /// de donde la descarga ella misma. Solo se usa si lo que suena según el sistema es Música
+    /// con esa misma canción, y solo se descarga de ese dominio. Si otra app ocupa «lo que
+    /// suena» (un vídeo en pausa), no se puede leer: se vuelve a pedir cuando lo deja.
+    nonisolated static func fetchMusicRemoteArtwork(
+        title: String, _ completion: @escaping @MainActor (NSImage?) -> Void
+    ) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let p = Process()
+            p.executableURL = osascript
+            p.arguments = ["-l", "JavaScript", "-e", musicArtworkScript]
+            let pipe = Pipe()
+            p.standardOutput = pipe
+            p.standardError = FileHandle.nullDevice
+            var info: [String: Any]?
+            do {
+                try p.run()
+                // MediaRemote responde enseguida; si no, no se espera más de 3 s.
+                DispatchQueue.global().asyncAfter(deadline: .now() + 3) { if p.isRunning { p.terminate() } }
+                let data = pipe.fileHandleForReading.readDataToEndOfFile()
+                p.waitUntilExit()
+                info = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            } catch {}
+            guard let info, info["app"] as? String == AppleMusic.bundleID, info["title"] as? String == title,
+                  let identifier = info["artwork"] as? String, let url = remoteArtworkURL(identifier) else {
+                Task { @MainActor in completion(nil) }
+                return
+            }
+            artworkSession.dataTask(with: url) { data, response, _ in
+                var image: NSImage?
+                if let data, (response as? HTTPURLResponse)?.statusCode == 200 {
+                    image = MediaController.thumbnail(from: data)
+                }
+                Task { @MainActor in completion(image) }
+            }.resume()
+        }
+    }
+
+    /// Dirección descargable, siempre a `side` px, a partir de la que anuncia Música: una
+    /// plantilla que termina en «/» y espera el tamaño detrás (`…/160x160bb.jpg`), una con
+    /// `{w}x{h}` o una ya con tamaño (`…/800x800bb.jpg`), que se cambia por el pedido.
+    nonisolated static func remoteArtworkURL(_ identifier: String, side: Int = 160) -> URL? {
+        guard let base = URLComponents(string: identifier), base.scheme == "https",
+              let host = base.host, host == "mzstatic.com" || host.hasSuffix(".mzstatic.com") else { return nil }
+        var address = identifier
+        if address.contains("{w}") {
+            address = address
+                .replacingOccurrences(of: "{w}", with: "\(side)")
+                .replacingOccurrences(of: "{h}", with: "\(side)")
+                .replacingOccurrences(of: "{c}", with: "bb")
+                .replacingOccurrences(of: "{f}", with: "jpg")
+        } else if address.hasSuffix("/") {
+            address += "\(side)x\(side)bb.jpg"
+        } else if let size = address.range(of: #"/\d+x\d+[a-z]*\.(jpg|jpeg|png|webp)$"#, options: .regularExpression) {
+            address.replaceSubrange(size, with: "/\(side)x\(side)bb.jpg")
+        }
+        return URL(string: address)
     }
 
     /// Literal de JavaScript seguro para una ruta (comillas y barras escapadas).

@@ -166,7 +166,9 @@ El atajo ⌥Espacio se registra con `RegisterEventHotKey` de Carbon, que no pide
 
 Hay dos canales:
 
-1. **Música.** Música publica la notificación distribuida `com.apple.Music.playerInfo` con título, artista y estado cada vez que algo cambia. MiNotch la escucha y no pregunta nada mientras no llega. Música emite cada cambio dos veces, con centésimas de diferencia, y el primer aviso aún lleva el estado anterior: se espera 0,15 s y se aplica el último. AppleScript solo se usa para la carátula, el estado al arrancar y los botones, y nunca con Música cerrada, para no abrirla sin querer.
+1. **Música.** Música publica la notificación distribuida `com.apple.Music.playerInfo` con título, artista y estado cada vez que algo cambia. MiNotch la escucha y no pregunta nada mientras no llega. Música emite cada cambio dos veces y el primer aviso aún lleva el estado anterior: se espera 0,15 s y se aplica el último. Al pausar, el segundo puede tardar hasta unos 230 ms, así que lo pedido desde el notch se mantiene hasta que Música lo confirma y ningún aviso viejo lo deshace. AppleScript solo se usa para la carátula, el estado al arrancar y los botones, y nunca con Música cerrada, para no abrirla sin querer.
+
+   Algunas canciones, sobre todo de emisoras, no llevan carátula dentro, o la reciben más tarde. Entonces ni AppleScript ni el sistema la dan como imagen: Música solo anuncia su dirección en los servidores de imágenes de Apple (`mzstatic.com`), de donde la descarga ella misma. MiNotch la descarga de ahí, a 160 px, solo si esa dirección es de ese dominio y la canción coincide con la que suena. Si otra app ocupa «Ahora suena» en el Centro de control (un vídeo en pausa), esa dirección no se puede leer y la carátula aparece cuando la app lo deja. Es la única conexión a la red que hace MiNotch.
 2. **Cualquier otra app.** macOS sabe qué suena (lo que muestra el Centro de control), pero no ofrece una API pública y el framework privado MediaRemote solo responde a procesos firmados por Apple. Un proceso auxiliar de `/usr/bin/osascript`, que sí lo está, lo consulta cada 3 segundos con el notch cerrado y cada segundo con el notch abierto, y solo escribe cuando algo cambia. La miniatura llega por otro camino: `NowPlayingAdapter` es una biblioteca mínima que se carga dentro de `/usr/bin/perl` (también firmado por Apple), pide la imagen, la escribe y termina.
 
 Se muestra la otra app cuando el sistema la da como «lo que suena», salvo que esté en pausa y Música esté sonando.
@@ -241,7 +243,7 @@ Es lo normal en reposo: sin música sonando ni Pomodoro en marcha no se dibuja n
 Solo se reconoce lo que el propio macOS muestra en el Centro de control como «Ahora suena». Si ahí no aparece, MiNotch tampoco lo verá.
 
 **Con Música no hay carátula o los botones no hacen nada.**
-Casi siempre es el permiso de Automatización. Revisa que MiNotch tenga activada «Música» en Ajustes del Sistema → Privacidad y seguridad → Automatización. Si no aparece en la lista, fuerza que se vuelva a preguntar y abre de nuevo la app:
+Con algunas canciones de emisoras, la carátula se descarga de los servidores de Apple: sin conexión no aparece. En lo demás, casi siempre es el permiso de Automatización. Revisa que MiNotch tenga activada «Música» en Ajustes del Sistema → Privacidad y seguridad → Automatización. Si no aparece en la lista, fuerza que se vuelva a preguntar y abre de nuevo la app:
 
 ```bash
 tccutil reset AppleEvents local.minotch
