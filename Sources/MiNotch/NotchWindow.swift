@@ -1,4 +1,5 @@
 import AppKit
+import Observation
 import SwiftUI
 
 /// Panel sin bordes por encima de la barra de menús. No activa la app ni se queda con el
@@ -69,6 +70,9 @@ final class NotchHostingView<Content: View>: NSHostingView<Content> {
 /// SwiftUI sin redimensionar la ventana. Para no tapar la barra de menús:
 /// - cerrado, `ignoresMouseEvents = true`: todos los clics pasan a lo que haya debajo y el
 ///   paso del ratón se detecta con un monitor global (solo despierta al mover el ratón);
+/// - con el cursor sobre el notch cerrado, la ventana recibe el ratón solo en esa zona: crece
+///   un poco para avisar de que reacciona, un clic lo abre y dos dedos de lado cambian lo que
+///   enseña. Abrir al dejar el ratón encima es opcional (`openOnHover`);
 /// - abierto, la ventana recibe el ratón, y cualquier clic fuera de ella la cierra.
 @MainActor
 final class NotchController {
@@ -87,6 +91,8 @@ final class NotchController {
     private let fullScreen = FullScreenWatcher()
     private var clickMonitor: Any?
     private var localClickMonitor: Any?
+    private var closedClickMonitor: Any?
+    private var peekGeneration = 0
     private var expandWork: DispatchWorkItem?
     private var collapseWork: DispatchWorkItem?
     /// Abierto con el atajo: no se cierra al no tener el ratón encima hasta que el ratón entre
@@ -110,6 +116,14 @@ final class NotchController {
             self, selector: #selector(screensChanged),
             name: NSApplication.didChangeScreenParametersNotification, object: nil
         )
+        // Un clic sobre el notch cerrado (la ventana solo recibe el ratón con el cursor encima).
+        closedClickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+            guard let self, event.window === self.panel, !self.model.isExpanded,
+                  self.overClosed(NSEvent.mouseLocation) else { return event }
+            self.setExpanded(true)
+            return nil
+        }
+        observeZone()
         fullScreen.onChange = { [weak self] value in
             withAnimation(NotchMetrics.spring) { self?.model.inFullScreen = value }
         }
@@ -211,12 +225,61 @@ final class NotchController {
                 scheduleCollapse()
             }
         } else if overClosed(point) {
-            // Tras cerrar con el atajo con el cursor encima, no se reabre hasta que salga.
-            if !hoverSuppressed { scheduleExpand() }
+            setPeeking(true)
+            // Tras cerrar con el atajo o un gesto con el cursor encima, no se reabre hasta que salga.
+            if model.openOnHover && !hoverSuppressed { scheduleExpand() }
         } else {
+            setPeeking(false)
             if !nearNotch { hoverSuppressed = false }
             expandWork?.cancel()
             expandWork = nil
+        }
+    }
+
+    /// Cursor encima del notch cerrado: crece un poco y la ventana pasa a recibir el ratón (el
+    /// clic para abrir y el gesto llegan a MiNotch y no a la app de debajo). Al salir, todo
+    /// vuelve a atravesarla.
+    private func setPeeking(_ peeking: Bool) {
+        guard !model.isExpanded else { return }
+        panel.ignoresMouseEvents = !peeking
+        guard model.isPeeking != peeking else { return }
+        peekGeneration += 1
+        let generation = peekGeneration
+        if peeking {
+            model.isUnpeeking = false
+            withAnimation(NotchMetrics.peekSpring) { model.isPeeking = true }
+        } else {
+            // Sin nada que enseñar, la silueta encoge entera y se oculta al terminar, en lugar
+            // de desaparecer de golpe a medio camino.
+            model.isUnpeeking = true
+            withAnimation(NotchMetrics.peekSpring, completionCriteria: .removed) {
+                model.isPeeking = false
+            } completion: { [weak self] in
+                guard let self, self.peekGeneration == generation else { return }
+                self.model.isUnpeeking = false
+            }
+        }
+    }
+
+    /// Vuelve a mirar dónde está el cursor. Hace falta cuando la zona cambia de tamaño sin que
+    /// el ratón se mueva (un gesto, una pausa desde el teclado, el fin del aviso) o al cerrarse
+    /// el panel con el cursor encima: si no, un clic quieto se perdería o atravesaría el notch.
+    private func refreshPeek() {
+        guard !model.isExpanded, geometry != nil else { return }
+        setPeeking(overClosed(NSEvent.mouseLocation))
+    }
+
+    /// Avisa cada vez que cambia el ancho de las alas (lo que suena, el Pomodoro, el gesto).
+    private func observeZone() {
+        withObservationTracking {
+            _ = model.wingWidth
+        } onChange: { [weak self] in
+            // `onChange` llega antes de que se guarde el valor nuevo.
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.refreshPeek()
+                self.observeZone()
+            }
         }
     }
 
@@ -278,6 +341,7 @@ final class NotchController {
 
         var changed = false
         withAnimation(NotchMetrics.spring) { changed = model.cycleCompact(forward: fingersRight) }
+        refreshPeek()
         if changed {
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         }
@@ -374,6 +438,12 @@ final class NotchController {
 
         pinned = false
         hoverSuppressed = false
+        if expanded {
+            // Al recogerse, el ratón decide de nuevo (ver el final de esta función).
+            peekGeneration += 1
+            model.isPeeking = false
+            model.isUnpeeking = false
+        }
         onExpandedChange?(expanded)
         panel.ignoresMouseEvents = !expanded
         if expanded { installClickMonitor() } else { removeClickMonitor() }
@@ -399,5 +469,7 @@ final class NotchController {
                 model.isExpanded = expanded
             }
         }
+        // Cerrado con el atajo o con un gesto, el cursor puede seguir encima sin moverse.
+        if !expanded { refreshPeek() }
     }
 }

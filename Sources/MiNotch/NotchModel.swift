@@ -23,6 +23,9 @@ enum NotchMetrics {
     static let shadowMargin: CGFloat = 24
 
     static let spring = Animation.spring(response: 0.30, dampingFraction: 0.86)
+    /// Lo que crece cada lado al pasar el ratón: avisa de que se puede pulsar o deslizar.
+    static let peekGrowth: CGFloat = 6
+    static let peekSpring = Animation.spring(response: 0.22, dampingFraction: 0.78)
 }
 
 /// Órdenes del volumen del sistema. Las conecta `SystemVolume`.
@@ -122,6 +125,12 @@ final class NotchModel {
     var inFullScreen = false
     /// Preferencia: en pantalla completa el notch cerrado no enseña nada.
     var hideInFullScreen = true
+    /// Preferencia: abrir al dejar el ratón encima (si no, se abre con un clic).
+    var openOnHover = false
+    /// El cursor está sobre el notch cerrado: crece un poco, sin abrirse.
+    var isPeeking = false
+    /// `true` mientras encoge tras dejar de crecer: la silueta no se oculta hasta el final.
+    var isUnpeeking = false
 
     private(set) var compactChoice: CompactChoice = .automatic
     /// Actividades que había cuando se eligió: si cambian, se vuelve a lo automático.
@@ -212,17 +221,19 @@ final class NotchModel {
     // MARK: - Geometría derivada
 
     /// Sin nada que enseñar, en reposo no se dibuja nada.
-    var isIdle: Bool { !isExpanded && !isCollapsing && compactLayout == .none }
+    var isIdle: Bool { !isExpanded && !isCollapsing && !isPeeking && !isUnpeeking && compactLayout == .none }
 
     /// El estado cerrado mide exactamente lo que el notch de alto: nunca invade las ventanas.
     var closedSize: CGSize {
-        CGSize(width: notchSize.width + wingWidth * 2, height: notchSize.height)
+        let peek = isPeeking ? NotchMetrics.peekGrowth : 0
+        return CGSize(width: notchSize.width + (wingWidth + peek) * 2, height: notchSize.height)
     }
 
     /// Zona donde se reconoce el gesto lateral: el notch con alas aunque estén ocultas, para
     /// poder volver a mostrarlas.
     var gestureSize: CGSize {
-        CGSize(width: notchSize.width + max(wingWidth, NotchMetrics.timerWingWidth) * 2, height: notchSize.height)
+        CGSize(width: notchSize.width + max(wingWidth + NotchMetrics.peekGrowth, NotchMetrics.timerWingWidth) * 2,
+               height: notchSize.height)
     }
 
     var openSize: CGSize {
