@@ -29,6 +29,11 @@ enum NotchMetrics {
     static let peekDrop: CGFloat = 6
     static let peekBottomRadius: CGFloat = 12
     static let peekSpring = Animation.spring(response: 0.26, dampingFraction: 0.72)
+    /// Segundos que la música sigue en el notch tras pausarla, con las barras quietas.
+    static let pausedLinger: TimeInterval = 8
+    /// Al quedarse sin nada que enseñar, la silueta espera a que las alas se recojan dentro del
+    /// notch y entonces se desvanece.
+    static let retractFade = Animation.easeOut(duration: 0.2).delay(0.32)
 }
 
 /// Órdenes del volumen del sistema. Las conecta `SystemVolume`.
@@ -103,7 +108,16 @@ final class NotchModel {
     var isCollapsing = false
     var notchSize = CGSize(width: 200, height: 32)
 
-    var nowPlaying: NowPlaying? { didSet { forgetChoiceIfActivitiesChanged() } }
+    var nowPlaying: NowPlaying? {
+        didSet {
+            updateLinger(previous: oldValue)
+            forgetChoiceIfActivitiesChanged()
+        }
+    }
+    /// Recién pausada: la música sigue unos segundos en el notch. Pausar y reanudar no lo hace
+    /// desaparecer y volver, y al irse se recoge con calma en vez de esfumarse.
+    private(set) var mediaLingering = false { didSet { forgetChoiceIfActivitiesChanged() } }
+    @ObservationIgnored private var lingerWork: DispatchWorkItem?
     /// Lo conecta `MediaController`; la vista solo pide órdenes.
     @ObservationIgnored var mediaCommand: ((MediaCommand) -> Void)?
     /// Progreso 0…1 del Pomodoro en curso; `nil` si no hay ninguno.
@@ -111,6 +125,9 @@ final class NotchModel {
     var focusPreset: FocusPreset = .focus25
     var focusRemaining: TimeInterval = FocusPreset.focus25.seconds
     var focusRunning = false
+    /// Final del bloque mientras corre (`nil` en pausa o sin bloque): el anillo del notch
+    /// cerrado avanza solo hasta esa hora, sin esperar a cada latido.
+    var focusEndDate: Date?
     /// Sube en uno al terminar cada Pomodoro: dispara el pulso visual.
     var focusPulse = 0
     var isPulsing = false { didSet { forgetChoiceIfActivitiesChanged() } }
@@ -146,13 +163,44 @@ final class NotchModel {
     /// Las alas de música solo aparecen mientras algo suena de verdad.
     var activities: [LiveActivity] {
         var list: [LiveActivity] = []
-        if nowPlaying?.isPlaying == true { list.append(.media) }
+        if nowPlaying?.isPlaying == true || (nowPlaying != nil && mediaLingering) { list.append(.media) }
         if focusProgress != nil || isPulsing { list.append(.timer) }
         return list
     }
 
     var effectiveChoice: CompactChoice {
         choiceActivities == activities ? compactChoice : .automatic
+    }
+
+    private func updateLinger(previous: NowPlaying?) {
+        guard let nowPlaying, !nowPlaying.isPlaying else {
+            // Suena, o ya no hay nada: sin espera.
+            lingerWork?.cancel()
+            lingerWork = nil
+            if mediaLingering { mediaLingering = false }
+            return
+        }
+        // Solo al pasar de sonar a pausa (una carátula que llega tarde no reinicia la cuenta).
+        guard previous?.isPlaying == true else { return }
+        lingerWork?.cancel()
+        mediaLingering = true
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated { self?.endLinger() }
+        }
+        lingerWork = work
+        // Hora de reloj, no de actividad: si se cierra la tapa justo después de pausar, la
+        // espera no queda congelada hasta despertar.
+        DispatchQueue.main.asyncAfter(wallDeadline: .now() + NotchMetrics.pausedLinger, execute: work)
+    }
+
+    private func endLinger() {
+        lingerWork = nil
+        // Si se había ocultado todo con el gesto, que siga oculto: que la música termine de
+        // irse no debe destapar nada sin que el usuario haga nada.
+        if compactChoice == .hidden && choiceActivities == activities {
+            choiceActivities = activities.filter { $0 != .media }
+        }
+        mediaLingering = false
     }
 
     /// Lo elegido con el gesto vale mientras sigan activas las mismas cosas. En cuanto algo
@@ -196,7 +244,7 @@ final class NotchModel {
         // El aviso de fin del Pomodoro se ve siempre: es el único aviso y es mudo.
         // (Al empezar el aviso el Pomodoro ya terminó, así que la elección es la automática.)
         if isPulsing {
-            let showMedia = nowPlaying?.isPlaying == true && !(inFullScreen && hideInFullScreen)
+            let showMedia = activities.contains(.media) && !(inFullScreen && hideInFullScreen)
             return showMedia ? .both : .timer
         }
         if inFullScreen && hideInFullScreen { return .none }

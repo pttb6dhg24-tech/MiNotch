@@ -253,7 +253,9 @@ final class NotchController {
     /// vuelve a atravesarla.
     private func setPeeking(_ peeking: Bool) {
         guard !model.isExpanded else { return }
-        panel.ignoresMouseEvents = !peeking
+        // Solo si cambia: esto se llama con cada movimiento del ratón y cada cambio habla con
+        // el servidor de ventanas.
+        if panel.ignoresMouseEvents == peeking { panel.ignoresMouseEvents = !peeking }
         guard model.isPeeking != peeking else { return }
         peekGeneration += 1
         let generation = peekGeneration

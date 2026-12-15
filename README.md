@@ -39,9 +39,10 @@ Utilidad nativa para el notch de los MacBook. En reposo no se ve: el notch sigue
 ## Qué hace
 
 - **Reposo.** Sin nada sonando ni Pomodoro en marcha, no dibuja nada. Si hay algo, el notch se alarga por los lados, siempre a la altura de la barra de menús: nunca cuelga sobre las ventanas.
-  - Música o vídeo: mini carátula a la izquierda e indicador a la derecha.
-  - Pomodoro: anillo de progreso a la izquierda y minutos que quedan a la derecha («24m»; el último minuto, en segundos). Naranja para concentrarse, verde para el descanso.
+  - Música o vídeo: mini carátula a la izquierda y, a la derecha, unas barras que se mueven mientras suena, del color de la carátula. Al pausar se quedan como puntos y, si no se reanuda, a los 8 segundos se recoge.
+  - Pomodoro: anillo de progreso a la izquierda, que avanza de forma continua, y minutos que quedan a la derecha («24m»; el último minuto, en segundos). Naranja para concentrarse, verde para el descanso.
   - Las dos cosas: carátula a la izquierda y anillo con los minutos dentro a la derecha (el último minuto se lee «1»).
+  - Cuando algo empieza o termina no aparece ni desaparece de golpe: las alas salen del notch o se recogen dentro, y el contenido se encoge y se desenfoca al irse. Con «Reducir movimiento» activado, las barras se quedan quietas y el contenido solo se funde.
 - **Gesto lateral.** Pulsar el notch y arrastrar hacia un lado (o deslizar dos dedos en el trackpad) cambia lo que enseña en reposo: todo, solo la música, solo el Pomodoro o nada. Un clic rápido, en cambio, lo abre. Vuelve a lo automático cuando algo empieza o termina.
 - **Pantalla completa.** En una app o un vídeo a pantalla completa de macOS (el botón verde, o la pantalla completa de YouTube en Safari o Chrome) el notch cerrado no enseña nada; se puede desactivar. Un clic en el notch o ⌥Espacio lo siguen abriendo. Las apps que llenan la pantalla sin usar ese modo, como algunos juegos, no se detectan.
 - **Desplegado** (clic en el notch, o ⌥Espacio):
@@ -52,7 +53,7 @@ Utilidad nativa para el notch de los MacBook. En reposo no se ve: el notch sigue
 - **Música, YouTube y el resto.** Apple Music por su canal nativo; cualquier otra app que macOS muestre en «Ahora suena» (YouTube en el navegador, Spotify, pódcast) por un canal universal.
 - **Silencio por defecto.** El Pomodoro termina con un pulso visual, sin sonido. «Auto-ambiente» viene apagado y, aunque se active, lo que pone nunca suena por los altavoces internos del Mac: ni al empezar ni si después se desconectan los auriculares.
 - **Sin estorbar.** Cerrado, todos los clics atraviesan la ventana: la barra de menús funciona igual que sin la app. Si el Mac no tiene una pantalla con notch (tapa cerrada con un monitor externo), se oculta.
-- **Consumo mínimo en reposo.** No hay temporizadores por segundo con el notch cerrado. Lo único que trabaja de fondo es un proceso auxiliar que mira qué suena cada 3 segundos y el aviso del ratón, que solo despierta la app cuando el ratón se mueve.
+- **Consumo mínimo en reposo.** Con el notch cerrado no hay temporizadores por segundo (salvo en el último minuto de un Pomodoro). Las barras de la música y el anillo del Pomodoro los anima Core Animation: la app describe la animación una vez y la dibuja el servidor de ventanas, sin trabajo de MiNotch en cada fotograma (0,00 s de CPU en 20 s con las barras en marcha). Para no forzar la pantalla a 120 Hz, las barras piden 30 fotogramas por segundo y el anillo, que avanza una fracción de píxel por segundo, solo unos pocos. Lo único que trabaja de fondo es un proceso auxiliar que mira qué suena cada 3 segundos y el aviso del ratón, que solo despierta la app cuando el ratón se mueve.
 - Sin icono en el Dock, solo uno en la barra de menús.
 
 <p align="center">
@@ -221,6 +222,7 @@ MiNotch/
     ├── NotchModel.swift         Estado compartido y medidas de la interfaz
     ├── NotchShape.swift         Silueta con esquinas continuas
     ├── NotchView.swift          Interfaz en SwiftUI
+    ├── LiveIndicators.swift     Barras de la música y anillo del Pomodoro, animados con Core Animation
     ├── MediaController.swift    Lo que suena: Música y selección de la fuente
     ├── UniversalNowPlaying.swift  Lo que suena en otras apps: lectura, órdenes y miniatura
     ├── SystemVolume.swift       Volumen del sistema con CoreAudio

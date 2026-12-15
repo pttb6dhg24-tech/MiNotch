@@ -158,6 +158,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func renderSnapshotsIfRequested() {
         guard let folder = ProcessInfo.processInfo.environment["MINOTCH_SNAPSHOT"] else { return }
         model.inFullScreen = false // que las capturas no dependan del espacio desde el que se lanza
+        isRenderingSnapshot = true
         // Cada estado cerrado: música, Pomodoro, ambos, fin del Pomodoro; y el panel abierto.
         let playing = model.nowPlaying
         let states: [(String, Bool, Bool, Bool, Bool)] = [
@@ -174,6 +175,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             model.isPeeking = name.hasPrefix("raton")
             model.dragOffset = name == "raton-arrastre" ? 12 : 0
             model.isExpanded = expanded
+            model.nowPlaying = nil // sin la espera tras pausar: cada captura, su estado exacto
             model.nowPlaying = playing.map { NowPlaying(title: $0.title, artist: $0.artist, artwork: $0.artwork, isPlaying: music) }
             model.focusProgress = timer ? 0.42 : nil
             model.isPulsing = pulse
