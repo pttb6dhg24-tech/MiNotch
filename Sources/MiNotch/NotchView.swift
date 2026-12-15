@@ -151,7 +151,10 @@ private struct ExpandedContent: View {
         HStack(alignment: .top, spacing: 16) {
             VStack(alignment: .leading, spacing: 12) {
                 MediaRow(model: model)
-                AmbientControls(model: model)
+                VStack(alignment: .leading, spacing: 8) {
+                    SystemVolumeRow(model: model)
+                    AmbientControls(model: model)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -212,35 +215,66 @@ private struct MediaRow: View {
     }
 }
 
-/// Lluvia y ruido marrón con su volumen (independiente del volumen del sistema).
+/// Volumen del sistema, en tiempo real en los dos sentidos. El icono silencia.
+private struct SystemVolumeRow: View {
+    let model: NotchModel
+
+    private var symbol: String {
+        guard let volume = model.systemVolume, !model.systemMuted, volume > 0 else { return "speaker.slash.fill" }
+        switch volume {
+        case ..<0.34: return "speaker.wave.1.fill"
+        case ..<0.67: return "speaker.wave.2.fill"
+        default: return "speaker.wave.3.fill"
+        }
+    }
+
+    var body: some View {
+        let actions = model.volumeActions
+        let available = model.systemVolume != nil
+        HStack(spacing: 8) {
+            Button { actions.toggleMute() } label: {
+                Image(systemName: symbol)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.7))
+                    .contentTransition(.symbolEffect(.replace))
+                    .frame(width: 16, height: 14, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(model.systemMuted ? "Activar sonido" : "Silenciar")
+
+            ThinSlider(value: Binding(
+                get: { model.systemMuted ? 0 : (model.systemVolume ?? 0) },
+                set: { actions.set($0) }
+            ))
+            .accessibilityLabel("Volumen del sistema")
+        }
+        .frame(height: 14)
+        .disabled(!available)
+        .help(available ? "Volumen del Mac" : "La salida de audio actual no permite cambiar el volumen")
+    }
+}
+
+/// Lluvia y ruido marrón con su propio volumen, independiente del del sistema.
 private struct AmbientControls: View {
     let model: NotchModel
 
     var body: some View {
         let actions = model.focusActions
         let anyOn = !model.ambientActive.isEmpty
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Button { actions.toggleSound(.rain) } label: { ChipLabel(symbol: "cloud.rain.fill", text: "Lluvia") }
-                    .buttonStyle(ChipButtonStyle(isOn: model.ambientActive.contains(.rain)))
-                Button { actions.toggleSound(.brown) } label: { ChipLabel(symbol: "waveform", text: "Ruido marrón") }
-                    .buttonStyle(ChipButtonStyle(isOn: model.ambientActive.contains(.brown)))
-            }
-            .frame(height: 22)
-
-            HStack(spacing: 8) {
-                Image(systemName: "speaker.fill")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.4))
-                ThinSlider(value: Binding(get: { model.ambientVolume }, set: { actions.setVolume($0) }))
-                    .opacity(anyOn ? 1 : 0.5)
-                    .accessibilityLabel("Volumen del sonido ambiental")
-                Image(systemName: "speaker.wave.3.fill")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.4))
-            }
-            .frame(height: 14)
+        HStack(spacing: 8) {
+            Button { actions.toggleSound(.rain) } label: { ChipLabel(symbol: "cloud.rain.fill", text: "Lluvia") }
+                .buttonStyle(ChipButtonStyle(isOn: model.ambientActive.contains(.rain)))
+            Button { actions.toggleSound(.brown) } label: { ChipLabel(symbol: "waveform", text: "Ruido marrón") }
+                .buttonStyle(ChipButtonStyle(isOn: model.ambientActive.contains(.brown)))
+            ThinSlider(value: Binding(get: { model.ambientVolume }, set: { actions.setVolume($0) }))
+                .frame(height: 14)
+                .opacity(anyOn ? 1 : 0.45)
+                .padding(.leading, 4)
+                .accessibilityLabel("Volumen del sonido ambiental")
+                .help("Volumen del sonido ambiental")
         }
+        .frame(height: 22)
     }
 }
 
