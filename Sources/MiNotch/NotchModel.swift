@@ -4,10 +4,11 @@ import SwiftUI
 
 /// Medidas fijas de la interfaz, en puntos. Todo cae en la rejilla de 4/8/12/16.
 enum NotchMetrics {
-    /// Ancho de cada ala lateral en reposo, cuando hay algo sonando.
+    /// Ancho de cada ala lateral en reposo. Nunca se dibuja nada por debajo del notch: el
+    /// estado cerrado vive entero dentro de la altura de la barra de menús.
     static let wingWidth: CGFloat = 26
-    /// Franja que asoma por debajo del notch físico para la barra del Pomodoro.
-    static let lipHeight: CGFloat = 4
+    /// Ala algo más ancha cuando a la derecha va el tiempo restante del Pomodoro ("24m").
+    static let timerWingWidth: CGFloat = 36
 
     static let closedBottomRadius: CGFloat = 8
     static let closedTopRadius: CGFloat = 6
@@ -44,6 +45,7 @@ struct FocusActions {
 struct NotchGeometry: Equatable {
     let screenFrame: CGRect
     let notchRect: CGRect
+    let displayID: CGDirectDisplayID?
 
     /// Devuelve `nil` si la pantalla no tiene notch (monitores externos, Macs sin muesca).
     init?(screen: NSScreen) {
@@ -57,7 +59,25 @@ struct NotchGeometry: Equatable {
         guard width > 0, height > 0 else { return nil }
         screenFrame = frame
         notchRect = CGRect(x: frame.minX + left.width, y: frame.maxY - height, width: width, height: height)
+        displayID = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
     }
+}
+
+/// Lo que puede asomar en reposo, como las actividades en vivo de la Dynamic Island.
+enum LiveActivity: Equatable {
+    case media, timer
+}
+
+/// Qué enseña el notch cerrado. Con una sola actividad, sus dos alas son una única pieza
+/// de información (como el modo compacto del iPhone); con dos, cada ala lleva la forma
+/// mínima de una de ellas.
+enum CompactLayout: Equatable {
+    case none, media, timer, both
+}
+
+/// Lo que eligió el usuario con el gesto lateral. Dura hasta que cambia qué está activo.
+enum CompactChoice: Equatable {
+    case automatic, only(LiveActivity), hidden
 }
 
 /// Lo que suena ahora mismo. Lo rellena `MediaController` (paso 2).
@@ -77,17 +97,17 @@ final class NotchModel {
     var isCollapsing = false
     var notchSize = CGSize(width: 200, height: 32)
 
-    var nowPlaying: NowPlaying?
+    var nowPlaying: NowPlaying? { didSet { forgetChoiceIfActivitiesChanged() } }
     /// Lo conecta `MediaController`; la vista solo pide órdenes.
     @ObservationIgnored var mediaCommand: ((MediaCommand) -> Void)?
     /// Progreso 0…1 del Pomodoro en curso; `nil` si no hay ninguno.
-    var focusProgress: Double?
+    var focusProgress: Double? { didSet { forgetChoiceIfActivitiesChanged() } }
     var focusPreset: FocusPreset = .focus25
     var focusRemaining: TimeInterval = FocusPreset.focus25.seconds
     var focusRunning = false
     /// Sube en uno al terminar cada Pomodoro: dispara el pulso visual.
     var focusPulse = 0
-    var isPulsing = false
+    var isPulsing = false { didSet { forgetChoiceIfActivitiesChanged() } }
     var autoAmbient = false
     var ambientActive: Set<AmbientSound> = []
     var ambientVolume = 0.5
@@ -98,20 +118,111 @@ final class NotchModel {
     var systemMuted = false
     @ObservationIgnored var volumeActions = VolumeActions()
 
+    /// La pantalla con notch muestra ahora un espacio a pantalla completa.
+    var inFullScreen = false
+    /// Preferencia: en pantalla completa el notch cerrado no enseña nada.
+    var hideInFullScreen = true
+
+    private(set) var compactChoice: CompactChoice = .automatic
+    /// Actividades que había cuando se eligió: si cambian, se vuelve a lo automático.
+    private var choiceActivities: [LiveActivity] = []
+
+    // MARK: - Actividades y disposición compacta
+
+    /// Las alas de música solo aparecen mientras algo suena de verdad.
+    var activities: [LiveActivity] {
+        var list: [LiveActivity] = []
+        if nowPlaying?.isPlaying == true { list.append(.media) }
+        if focusProgress != nil || isPulsing { list.append(.timer) }
+        return list
+    }
+
+    var effectiveChoice: CompactChoice {
+        choiceActivities == activities ? compactChoice : .automatic
+    }
+
+    /// Lo elegido con el gesto vale mientras sigan activas las mismas cosas. En cuanto algo
+    /// empieza o termina se olvida, para que no reaparezca horas después (otro Pomodoro, otra
+    /// canción) con el notch oculto sin explicación.
+    private func forgetChoiceIfActivitiesChanged() {
+        guard compactChoice != .automatic, activities != choiceActivities else { return }
+        compactChoice = .automatic
+        choiceActivities = []
+    }
+
+    /// El gesto solo hace algo cuando su efecto se ve: hay más de una opción y ni el aviso de
+    /// fin ni la pantalla completa mandan sobre la elección.
+    var canCycleCompact: Bool {
+        compactOptions.count > 1 && !isPulsing && !(inFullScreen && hideInFullScreen)
+    }
+
+    /// Opciones por las que pasa el gesto lateral, en orden.
+    var compactOptions: [CompactChoice] {
+        switch activities.count {
+        case 0: return []
+        case 1: return [.automatic, .hidden]
+        default: return [.automatic, .only(.media), .only(.timer), .hidden]
+        }
+    }
+
+    /// Avanza (o retrocede) a la siguiente forma de verse en reposo. Devuelve `false` si no
+    /// hay nada que cambiar.
+    @discardableResult
+    func cycleCompact(forward: Bool) -> Bool {
+        let options = compactOptions
+        guard canCycleCompact else { return false }
+        let index = options.firstIndex(of: effectiveChoice) ?? 0
+        let next = (index + (forward ? 1 : options.count - 1)) % options.count
+        compactChoice = options[next]
+        choiceActivities = activities
+        return true
+    }
+
+    var compactLayout: CompactLayout {
+        // El aviso de fin del Pomodoro se ve siempre: es el único aviso y es mudo.
+        // (Al empezar el aviso el Pomodoro ya terminó, así que la elección es la automática.)
+        if isPulsing {
+            let showMedia = nowPlaying?.isPlaying == true && !(inFullScreen && hideInFullScreen)
+            return showMedia ? .both : .timer
+        }
+        if inFullScreen && hideInFullScreen { return .none }
+        let current = activities
+        let shown: [LiveActivity]
+        switch effectiveChoice {
+        case .automatic: shown = current
+        case .only(let activity): shown = current.contains(activity) ? [activity] : current
+        case .hidden: shown = []
+        }
+        switch (shown.contains(.media), shown.contains(.timer)) {
+        case (true, true): return .both
+        case (true, false): return .media
+        case (false, true): return .timer
+        case (false, false): return .none
+        }
+    }
+
+    var wingWidth: CGFloat {
+        switch compactLayout {
+        case .none: return 0
+        case .timer: return NotchMetrics.timerWingWidth
+        case .media, .both: return NotchMetrics.wingWidth
+        }
+    }
+
     // MARK: - Geometría derivada
 
-    /// Las alas solo aparecen mientras algo suena de verdad; en pausa el notch vuelve a su sitio.
-    var hasWings: Bool { nowPlaying?.isPlaying == true }
-    var hasLip: Bool { focusProgress != nil || isPulsing }
+    /// Sin nada que enseñar, en reposo no se dibuja nada.
+    var isIdle: Bool { !isExpanded && !isCollapsing && compactLayout == .none }
 
-    /// Sin música ni Pomodoro, en reposo no se dibuja nada.
-    var isIdle: Bool { !isExpanded && !isCollapsing && !hasWings && !hasLip }
-
+    /// El estado cerrado mide exactamente lo que el notch de alto: nunca invade las ventanas.
     var closedSize: CGSize {
-        CGSize(
-            width: notchSize.width + (hasWings ? NotchMetrics.wingWidth * 2 : 0),
-            height: notchSize.height + (hasLip ? NotchMetrics.lipHeight : 0)
-        )
+        CGSize(width: notchSize.width + wingWidth * 2, height: notchSize.height)
+    }
+
+    /// Zona donde se reconoce el gesto lateral: el notch con alas aunque estén ocultas, para
+    /// poder volver a mostrarlas.
+    var gestureSize: CGSize {
+        CGSize(width: notchSize.width + max(wingWidth, NotchMetrics.timerWingWidth) * 2, height: notchSize.height)
     }
 
     var openSize: CGSize {

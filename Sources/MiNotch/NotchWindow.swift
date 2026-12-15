@@ -80,6 +80,11 @@ final class NotchController {
     private var geometry: NotchGeometry?
 
     private var moveMonitors: [Any] = []
+    private var scrollMonitors: [Any] = []
+    private var swipeX: CGFloat = 0
+    private var swipeY: CGFloat = 0
+    private var swipeDone = false
+    private let fullScreen = FullScreenWatcher()
     private var clickMonitor: Any?
     private var localClickMonitor: Any?
     private var expandWork: DispatchWorkItem?
@@ -105,6 +110,9 @@ final class NotchController {
             self, selector: #selector(screensChanged),
             name: NSApplication.didChangeScreenParametersNotification, object: nil
         )
+        fullScreen.onChange = { [weak self] value in
+            withAnimation(NotchMetrics.spring) { self?.model.inFullScreen = value }
+        }
         layout()
     }
 
@@ -128,10 +136,13 @@ final class NotchController {
             geometry = nil
             setExpanded(false, animated: false)
             removeMoveMonitors()
+            removeScrollMonitors()
+            fullScreen.watch(display: nil)
             panel.orderOut(nil)
             return
         }
         geometry = geo
+        fullScreen.watch(display: geo.displayID)
         model.notchSize = geo.notchRect.size
 
         let canvas = model.canvasSize
@@ -161,6 +172,7 @@ final class NotchController {
     }
 
     private func overClosed(_ point: CGPoint) -> Bool { hits(point, size: model.closedSize) }
+    private func overGestureZone(_ point: CGPoint) -> Bool { hits(point, size: model.gestureSize) }
     private func overOpen(_ point: CGPoint, margin: CGFloat = 4) -> Bool {
         hits(point, size: model.openSize, margin: margin)
     }
@@ -186,6 +198,11 @@ final class NotchController {
 
     private func mouseMoved() {
         let point = NSEvent.mouseLocation
+        let nearNotch = overGestureZone(point)
+        // El gesto solo se escucha con el cursor sobre el notch: el resto del tiempo, desplazarse
+        // en otras apps ni siquiera despierta a MiNotch.
+        if nearNotch { installScrollMonitors() } else { removeScrollMonitors() }
+
         if model.isExpanded {
             if overOpen(point) {
                 cancelCollapse()
@@ -197,9 +214,72 @@ final class NotchController {
             // Tras cerrar con el atajo con el cursor encima, no se reabre hasta que salga.
             if !hoverSuppressed { scheduleExpand() }
         } else {
-            hoverSuppressed = false
+            if !nearNotch { hoverSuppressed = false }
             expandWork?.cancel()
             expandWork = nil
+        }
+    }
+
+    // MARK: - Gesto lateral
+
+    private func installScrollMonitors() {
+        guard scrollMonitors.isEmpty else { return }
+        if let global = NSEvent.addGlobalMonitorForEvents(matching: .scrollWheel, handler: { [weak self] event in
+            self?.scrolled(event)
+        }) { scrollMonitors.append(global) }
+        if let local = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel, handler: { [weak self] event in
+            self?.scrolled(event)
+            return event
+        }) { scrollMonitors.append(local) }
+    }
+
+    private func removeScrollMonitors() {
+        scrollMonitors.forEach(NSEvent.removeMonitor)
+        scrollMonitors.removeAll()
+        // Hasta que empiece un gesto nuevo no cuenta nada: un gesto que salió de la zona y
+        // vuelve a entrar no puede hacer un segundo cambio.
+        swipeX = 0
+        swipeY = 0
+        swipeDone = true
+    }
+
+    /// Dos dedos hacia un lado sobre el notch: cambia lo que enseña en reposo (las dos
+    /// actividades, solo una u ocultas), como al deslizar la Dynamic Island. Solo cuenta un
+    /// gesto de trackpad o Magic Mouse (con fases): una rueda de ratón no hace nada.
+    private func scrolled(_ event: NSEvent) {
+        guard event.hasPreciseScrollingDeltas, event.momentumPhase.isEmpty, !event.phase.isEmpty else { return }
+        if event.phase.contains(.began) || event.phase.contains(.mayBegin) {
+            swipeX = 0
+            swipeY = 0
+            swipeDone = false
+        }
+        if event.phase.contains(.ended) || event.phase.contains(.cancelled) {
+            swipeX = 0
+            swipeY = 0
+            swipeDone = true
+            return
+        }
+        guard !swipeDone, overGestureZone(NSEvent.mouseLocation) else { return }
+        swipeX += event.scrollingDeltaX
+        swipeY += event.scrollingDeltaY
+        guard abs(swipeX) >= 40, abs(swipeX) > abs(swipeY) * 2 else { return }
+
+        swipeDone = true // un gesto, un cambio
+        // Si el cambio no se vería (nada que alternar, aviso de fin, pantalla completa), el
+        // gesto no toca nada: ni cierra el panel ni bloquea el paso del ratón.
+        guard model.canCycleCompact else { return }
+        // Con el desplazamiento natural los dedos y el contenido van en el mismo sentido.
+        let fingersRight = event.isDirectionInvertedFromDevice ? swipeX > 0 : swipeX < 0
+        if model.isExpanded { setExpanded(false) }
+        expandWork?.cancel()
+        expandWork = nil
+        // Que el cursor siga encima no debe abrir el panel justo después del gesto.
+        hoverSuppressed = true
+
+        var changed = false
+        withAnimation(NotchMetrics.spring) { changed = model.cycleCompact(forward: fingersRight) }
+        if changed {
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         }
     }
 

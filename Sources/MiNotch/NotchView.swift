@@ -55,45 +55,59 @@ struct NotchView: View {
         .animation(nil) { $0.opacity(model.isIdle ? 0 : 1) }
         .frame(width: model.canvasSize.width, height: model.canvasSize.height, alignment: .top)
         .animation(NotchMetrics.spring, value: expanded)
-        .animation(NotchMetrics.spring, value: model.hasWings)
-        .animation(NotchMetrics.spring, value: model.hasLip)
+        .animation(NotchMetrics.spring, value: model.compactLayout)
         .preferredColorScheme(.dark)
     }
 }
 
 // MARK: - Cerrado
 
-/// Reposo: alas con mini carátula e indicador, y la barra del Pomodoro bajo el notch.
+/// Reposo. Todo cabe en la altura del notch: nada cuelga sobre las ventanas.
+/// - Música: carátula a la izquierda, indicador a la derecha.
+/// - Pomodoro: anillo de progreso a la izquierda, tiempo restante a la derecha.
+/// - Las dos: carátula a la izquierda y anillo con los minutos a la derecha.
 private struct ClosedContent: View {
     let model: NotchModel
 
     var body: some View {
-        let size = model.closedSize
-        ZStack(alignment: .top) {
-            if let playing = model.nowPlaying {
-                HStack(spacing: 0) {
-                    ArtworkView(image: playing.artwork, side: 18, radius: 4)
-                        .frame(width: NotchMetrics.wingWidth)
-                    Spacer(minLength: 0)
-                    PlaybackIndicator(isPlaying: playing.isPlaying)
-                        .frame(width: NotchMetrics.wingWidth)
-                }
-                .frame(height: model.notchSize.height)
-                .transition(.opacity)
-            }
-
-            if model.isPulsing {
-                PulseLip(width: size.width - 24)
-                    .frame(maxHeight: .infinity, alignment: .bottom)
-                    .padding(.bottom, 1)
-            } else if let progress = model.focusProgress {
-                FocusLip(progress: progress, width: size.width - 24)
-                    .frame(maxHeight: .infinity, alignment: .bottom)
-                    .padding(.bottom, 1)
-                    .transition(.opacity)
-            }
+        let layout = model.compactLayout
+        let wing = model.wingWidth
+        HStack(spacing: 0) {
+            leading(layout)
+                .frame(width: wing)
+            Spacer(minLength: 0)
+            trailing(layout)
+                .frame(width: wing)
         }
-        .frame(width: size.width, height: size.height, alignment: .top)
+        .id(layout)
+        .transition(.opacity.animation(.easeOut(duration: 0.15)))
+        .frame(width: model.closedSize.width, height: model.notchSize.height)
+    }
+
+    @ViewBuilder
+    private func leading(_ layout: CompactLayout) -> some View {
+        switch layout {
+        case .media, .both:
+            ArtworkView(image: model.nowPlaying?.artwork, side: 18, radius: 4)
+        case .timer:
+            TimerRing(model: model, side: 16, showsMinutes: false)
+        case .none:
+            EmptyView()
+        }
+    }
+
+    @ViewBuilder
+    private func trailing(_ layout: CompactLayout) -> some View {
+        switch layout {
+        case .media:
+            PlaybackIndicator(isPlaying: model.nowPlaying?.isPlaying == true)
+        case .timer:
+            CompactTime(model: model)
+        case .both:
+            TimerRing(model: model, side: 20, showsMinutes: true)
+        case .none:
+            EmptyView()
+        }
     }
 }
 
@@ -105,40 +119,109 @@ private struct PlaybackIndicator: View {
         Image(systemName: isPlaying ? "waveform" : "pause.fill")
             .font(.system(size: isPlaying ? 12 : 9, weight: .semibold))
             .foregroundStyle(.white.opacity(isPlaying ? 0.85 : 0.5))
-            .contentTransition(.symbolEffect(.replace))
             .accessibilityLabel(isPlaying ? "Reproduciendo" : "En pausa")
     }
 }
 
-private struct FocusLip: View {
-    let progress: Double
-    let width: CGFloat
+extension FocusPreset {
+    /// Naranja para concentrarse, verde para el descanso: el mismo código que el reloj de Apple.
+    var tint: Color { isBreak ? Color(red: 0.19, green: 0.82, blue: 0.35) : Color(red: 1.0, green: 0.62, blue: 0.04) }
+}
+
+/// Minutos que quedan ("24m"); el último minuto, en segundos ("0:42").
+private func compactTime(_ seconds: TimeInterval) -> String {
+    let total = max(0, Int(seconds))
+    return total >= 60 ? "\((total + 59) / 60)m" : String(format: "0:%02d", total)
+}
+
+/// Anillo de progreso del Pomodoro. Con `showsMinutes`, lleva dentro el número de minutos
+/// (forma mínima, cuando comparte el notch con la música).
+private struct TimerRing: View {
+    let model: NotchModel
+    let side: CGFloat
+    let showsMinutes: Bool
 
     var body: some View {
-        ZStack(alignment: .leading) {
-            Capsule().fill(.white.opacity(0.14))
-            Capsule().fill(.white.opacity(0.85))
-                .frame(width: max(2, width * min(max(progress, 0), 1)))
+        let pulsing = model.isPulsing
+        let tint = model.focusPreset.tint
+        let paused = !model.focusRunning && !pulsing
+        let progress = pulsing ? 1 : min(max(model.focusProgress ?? 0, 0), 1)
+        let total = max(0, Int(model.focusRemaining))
+
+        ZStack {
+            Circle().stroke(.white.opacity(0.16), lineWidth: 2)
+            Circle()
+                .trim(from: 0, to: progress)
+                .stroke(tint.opacity(paused ? 0.45 : 1), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .animation(.easeOut(duration: 0.4), value: progress)
+            if pulsing && showsMinutes {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(tint)
+            } else if showsMinutes {
+                // Siempre minutos (el último minuto se lee "1"): el anillo ya enseña lo que falta.
+                Text("\((total + 59) / 60)")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .monospacedDigit()
+                    .foregroundStyle(.white.opacity(paused ? 0.5 : 0.95))
+                    .minimumScaleFactor(0.7)
+            }
         }
-        .frame(width: width, height: 2)
+        .frame(width: side, height: side)
+        .modifier(Pulse(active: pulsing))
         .accessibilityElement()
-        .accessibilityLabel("Progreso del Pomodoro")
-        .accessibilityValue("\(Int(progress * 100)) %")
+        .accessibilityLabel(pulsing ? "Pomodoro terminado" : "Pomodoro")
+        .accessibilityValue(pulsing ? "" : spokenTime(total: total, paused: paused))
     }
 }
 
-/// Fin del Pomodoro: la barra se ilumina y se apaga dos veces. Sin sonido.
-private struct PulseLip: View {
-    let width: CGFloat
+private func spokenTime(total: Int, paused: Bool) -> String {
+    let minutes = (total + 59) / 60
+    let time = total >= 60
+        ? "\(minutes) \(minutes == 1 ? "minuto" : "minutos")"
+        : "\(total) \(total == 1 ? "segundo" : "segundos")"
+    return paused ? "En pausa, quedan \(time)" : "Quedan \(time)"
+}
+
+/// Tiempo restante en el ala derecha.
+private struct CompactTime: View {
+    let model: NotchModel
 
     var body: some View {
-        Capsule()
-            .fill(.white)
-            .frame(width: width, height: 2)
-            .phaseAnimator([0.15, 1.0]) { content, phase in
-                content.opacity(phase)
+        Group {
+            if model.isPulsing {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(model.focusPreset.tint)
+            } else {
+                Text(compactTime(model.focusRemaining))
+                    .font(.system(size: 12, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(.white.opacity(model.focusRunning ? 0.92 : 0.5))
+                    .contentTransition(.numericText(countsDown: true))
+                    .animation(.easeOut(duration: 0.25), value: model.focusRemaining)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+        }
+        .modifier(Pulse(active: model.isPulsing))
+        .accessibilityHidden(true) // ya lo cuenta el anillo
+    }
+}
+
+/// Fin del Pomodoro: se ilumina y se apaga mientras dura el aviso. Sin sonido.
+private struct Pulse: ViewModifier {
+    let active: Bool
+
+    func body(content: Content) -> some View {
+        if active {
+            content.phaseAnimator([1.0, 0.2]) { view, phase in
+                view.opacity(phase)
             } animation: { _ in .easeInOut(duration: 0.6) }
-            .accessibilityLabel("Pomodoro terminado")
+        } else {
+            content
+        }
     }
 }
 

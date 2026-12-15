@@ -14,8 +14,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hotKey: GlobalHotKey?
     private var statusItem: NSStatusItem!
     private var toggleItem: NSMenuItem!
+    private var fullScreenItem: NSMenuItem!
+    private static let hideInFullScreenKey = "hideInFullScreen"
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        UserDefaults.standard.register(defaults: [Self.hideInFullScreenKey: true])
+        model.hideInFullScreen = UserDefaults.standard.bool(forKey: Self.hideInFullScreenKey)
         controller = NotchController(model: model)
         // En la vista previa de depuración las fuentes reales no se arrancan: borrarían los
         // datos de ejemplo al instante.
@@ -70,6 +74,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(toggleItem)
 
         menu.addItem(.separator())
+        fullScreenItem = NSMenuItem(title: "Ocultar en pantalla completa", action: #selector(toggleFullScreenHiding), keyEquivalent: "")
+        fullScreenItem.target = self
+        menu.addItem(fullScreenItem)
         loginItem = NSMenuItem(title: "Abrir al iniciar sesión", action: #selector(toggleLoginItem), keyEquivalent: "")
         loginItem.target = self
         menu.addItem(loginItem)
@@ -93,6 +100,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.activate(ignoringOtherApps: true)
             alert.runModal()
         }
+    }
+
+    @objc private func toggleFullScreenHiding() {
+        let value = !model.hideInFullScreen
+        UserDefaults.standard.set(value, forKey: Self.hideInFullScreenKey)
+        withAnimation(NotchMetrics.spring) { model.hideInFullScreen = value }
     }
 
     @objc private func toggleNotch() {
@@ -133,9 +146,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// revisar el diseño sin permiso de grabación de pantalla.
     private func renderSnapshotsIfRequested() {
         guard let folder = ProcessInfo.processInfo.environment["MINOTCH_SNAPSHOT"] else { return }
-        let states: [(String, Bool)] = [("cerrado", false), ("abierto", true)]
-        for (name, expanded) in states {
+        model.inFullScreen = false // que las capturas no dependan del espacio desde el que se lanza
+        // Cada estado cerrado: música, Pomodoro, ambos, fin del Pomodoro; y el panel abierto.
+        let playing = model.nowPlaying
+        let states: [(String, Bool, Bool, Bool, Bool)] = [
+            ("cerrado-musica", false, true, false, false),
+            ("cerrado-pomodoro", false, false, true, false),
+            ("cerrado-ambos", false, true, true, false),
+            ("cerrado-fin", false, false, false, true),
+            ("abierto", true, true, true, false),
+        ]
+        for (name, expanded, music, timer, pulse) in states {
             model.isExpanded = expanded
+            model.nowPlaying = playing.map { NowPlaying(title: $0.title, artist: $0.artist, artwork: $0.artwork, isPlaying: music) }
+            model.focusProgress = timer ? 0.42 : nil
+            model.isPulsing = pulse
             let renderer = ImageRenderer(content: NotchView(model: model).background(Color(white: 0.17)))
             renderer.scale = 2
             if let image = renderer.cgImage {
@@ -152,6 +177,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 extension AppDelegate: NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         toggleItem.title = model.isExpanded ? "Cerrar el notch" : "Abrir el notch"
+        fullScreenItem.state = model.hideInFullScreen ? .on : .off
         // Se puede cambiar también desde Ajustes del Sistema: se relee al abrir el menú.
         loginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
     }

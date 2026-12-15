@@ -14,8 +14,8 @@ enum FocusPreset: Int, CaseIterable, Identifiable {
 /// Pomodoro y sonido ambiental, con la regla anti-biblioteca.
 ///
 /// - El temporizador no late cada segundo salvo que el notch esté abierto (para ver los
-///   segundos). Cerrado solo hace falta mover la barra de 2 pt, y basta con cada 15 s. El
-///   final se programa aparte, con su fecha exacta.
+///   segundos) o quede menos de un minuto. Cerrado enseña minutos, así que late una vez por
+///   minuto. El final se programa aparte, con su fecha exacta.
 /// - "Auto-ambiente" viene desactivado. Aunque se active, al empezar un bloque de enfoque solo
 ///   suena si la salida NO son los altavoces internos del Mac (en una biblioteca, nada debería
 ///   sonar por sorpresa). Al terminar el Pomodoro no suena nada: solo un pulso visual.
@@ -54,6 +54,13 @@ final class FocusEngine {
 
         synth.onRouteChange = { [weak self] in self?.outputChanged() }
 
+        // Los temporizadores no avanzan con el Mac dormido: al despertar se recoloca todo.
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.resyncAfterWake() }
+        }
+
         model.focusActions = FocusActions(
             toggleRun: { [weak self] in self?.toggleRun() },
             reset: { [weak self] in self?.reset() },
@@ -86,6 +93,7 @@ final class FocusEngine {
             finish?.invalidate()
             finish = nil
             model.focusRunning = false
+            updateRemaining()
             scheduleTick()
             publishProgress()
         } else {
@@ -101,16 +109,38 @@ final class FocusEngine {
         endDate = Date().addingTimeInterval(remaining)
         model.focusRunning = true
 
-        let timer = Timer(fire: endDate!, interval: 0, repeats: false) { [weak self] _ in
+        scheduleFinish()
+
+        if isFreshStart, !preset.isBreak, model.autoAmbient { autoStartAmbient() }
+        updateRemaining()
+        scheduleTick()
+        publishProgress()
+    }
+
+    private func scheduleFinish() {
+        finish?.invalidate()
+        finish = nil
+        guard let endDate else { return }
+        let timer = Timer(fire: endDate, interval: 0, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { self?.complete() }
         }
         timer.tolerance = 0.2
         RunLoop.main.add(timer, forMode: .common)
         finish = timer
+    }
 
-        if isFreshStart, !preset.isBreak, model.autoAmbient { autoStartAmbient() }
-        scheduleTick()
+    /// Si el bloque terminó con el Mac dormido, se da por terminado ya; si no, se vuelven a
+    /// programar el final y el latido con la hora real.
+    private func resyncAfterWake() {
+        guard let endDate else { return }
+        if endDate <= Date() {
+            complete()
+            return
+        }
+        scheduleFinish()
+        updateRemaining()
         publishProgress()
+        scheduleTick()
     }
 
     private func reset() {
@@ -147,25 +177,38 @@ final class FocusEngine {
 
     // MARK: - Latido
 
+    /// Un único temporizador que se reprograma a sí mismo, siempre justo después de que cambie
+    /// la cifra visible:
+    /// - panel abierto, o último minuto: cada segundo, a medio segundo del cambio (un pequeño
+    ///   retraso nunca hace que un segundo se repita y el siguiente se salte);
+    /// - cerrado: una vez por minuto, que es lo que enseña el notch ("24m").
     private func scheduleTick() {
         tick?.invalidate()
         tick = nil
-        guard isRunning else { return }
-        let interval: TimeInterval = panelOpen ? 1 : 15
-        // Con el panel abierto, cada latido cae a medio segundo de un cambio de cifra: así un
-        // pequeño retraso nunca hace que un segundo se repita y el siguiente se salte.
-        var firstFire = Date().addingTimeInterval(interval)
-        if panelOpen, let endDate {
-            let fraction = endDate.timeIntervalSinceNow.truncatingRemainder(dividingBy: 1)
-            firstFire = Date().addingTimeInterval(fraction > 0.5 ? fraction - 0.5 : fraction + 0.5)
+        guard let endDate else { return }
+        let remaining = endDate.timeIntervalSinceNow
+        guard remaining > 0 else {
+            complete() // el final llegó antes que su propio temporizador (p. ej. tras dormir)
+            return
         }
-        let timer = Timer(fire: firstFire, interval: interval, repeats: true) { [weak self] _ in
+
+        let everySecond = panelOpen || remaining <= 61
+        let delay: TimeInterval
+        if everySecond {
+            let fraction = remaining.truncatingRemainder(dividingBy: 1)
+            delay = fraction > 0.5 ? fraction - 0.5 : fraction + 0.5
+        } else {
+            delay = remaining.truncatingRemainder(dividingBy: 60) + 0.5
+        }
+        let timer = Timer(fire: Date().addingTimeInterval(delay), interval: 0, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
-                self?.updateRemaining()
-                self?.publishProgress()
+                guard let self else { return }
+                self.updateRemaining()
+                self.publishProgress()
+                self.scheduleTick()
             }
         }
-        timer.tolerance = panelOpen ? 0.05 : 2
+        timer.tolerance = everySecond ? 0.05 : 0.3
         RunLoop.main.add(timer, forMode: .common)
         tick = timer
     }
@@ -179,7 +222,7 @@ final class FocusEngine {
         }
     }
 
-    /// La barra inferior existe mientras hay un bloque empezado (corriendo o en pausa).
+    /// El anillo existe mientras hay un bloque empezado (corriendo o en pausa).
     private func publishProgress() {
         let total = model.focusPreset.seconds
         let remaining: TimeInterval?
