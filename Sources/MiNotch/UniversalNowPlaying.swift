@@ -149,6 +149,8 @@ final class UniversalNowPlaying {
     static func send(_ command: MediaCommand) {
         let code: Int
         switch command {
+        case .play: code = 0
+        case .pause: code = 1
         case .playPause: code = 2
         case .next: code = 4
         case .previous: code = 5

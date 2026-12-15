@@ -17,15 +17,19 @@ struct MediaTrack: Equatable {
 }
 
 enum MediaCommand {
-    case playPause, next, previous
+    /// La del botón. A Música se le manda traducida a `play` o `pause` (ver `send`).
+    case playPause
+    case play, pause, next, previous
 }
 
 /// Motor multimedia: junta los dos canales, decide qué se muestra y lo publica en el modelo.
 ///
 /// - Música: canal nativo y sin sondeo. Música anuncia cada cambio con la notificación
-///   distribuida `com.apple.Music.playerInfo` (que ya trae título, artista y estado); se espera
-///   0,15 s porque llegan dos avisos seguidos y el primero aún lleva el estado anterior. Solo se
-///   le pregunta por AppleScript (carátula, estado inicial) si ya está abierta: nunca se lanza.
+///   distribuida `com.apple.Music.playerInfo` (que ya trae título, artista y estado). Al pausar o
+///   reanudar llegan dos avisos seguidos y el primero aún lleva el estado anterior; se espera
+///   0,15 s para quedarse con el segundo, pero al pausar el segundo puede tardar más (medido:
+///   entre 90 y 220 ms), así que esa espera no basta por sí sola (ver `PendingPlayback`). Solo
+///   se le pregunta por AppleScript (carátula, estado inicial) si ya está abierta: nunca se lanza.
 /// - Resto (YouTube en el navegador, Spotify, pódcast…): canal universal de solo lectura,
 ///   `UniversalNowPlaying`, que consulta cada 3 s con el notch cerrado y cada 1 s abierto.
 @MainActor
@@ -40,6 +44,45 @@ final class MediaController {
     private var externalTrack: MediaTrack?
     private var shown: MediaTrack?
     private var artwork: NSImage?
+
+    /// Reproducir/pausar pedido desde el notch que la fuente aún no ha confirmado.
+    ///
+    /// La interfaz cambia al instante, pero la fuente tarda en enterarse: hasta entonces sigue
+    /// informando del estado anterior (el primer aviso de Música tras la orden, una lectura del
+    /// canal universal hecha antes de que la app reaccione). Sin esto, cada uno de esos datos
+    /// viejos volvía a poner el estado anterior y, al pausar, se veía parar, arrancar y parar.
+    private struct PendingPlayback {
+        let trackID: String
+        let isPlaying: Bool
+        /// La fuente ya decía lo pedido al enviar la orden (segunda pulsación antes de que se
+        /// confirmara la primera): ese dato es de antes y no confirma nada. Hay que ver primero
+        /// que la fuente pasa al otro estado (el efecto de la primera orden) y luego que vuelve.
+        var awaitingChange: Bool
+        /// Distingue cada orden: un reintento solo vale para la suya.
+        let serial: Int
+        /// Cuándo ejecutó Música la orden (solo Música; ver `echoWindow`).
+        var executedAt: Date?
+    }
+    /// Último aviso o lectura de Música aplicado.
+    private var musicReportedAt = Date.distantPast
+    /// El eco de una orden (los dos avisos de Música, con la espera de 0,15 s) llega como
+    /// mucho ~0,4 s después de que Música la ejecute. Un estado distinto de lo pedido que llega
+    /// más tarde no es el eco: es un cambio hecho fuera del notch (teclado, auriculares, la
+    /// propia Música), y manda ese; si no, el reintento lo desharía.
+    private static let echoWindow: TimeInterval = 0.6
+    private var commandSerial = 0
+    /// Música ignora «reproducir» si llega antes de ~0,3 s tras una pausa (mientras funde el
+    /// sonido): con dos pulsaciones rápidas la segunda se perdía. Pasado este tiempo se mira lo
+    /// último que dijo Música, que ya no puede ser un aviso viejo (llegan en menos de 0,4 s):
+    /// si ya está como se pidió, confirmada; si no, se le vuelve a pedir una vez (repetir una
+    /// orden explícita no tiene efecto si ya la había atendido).
+    private static let musicRetryDelay: TimeInterval = 1
+    private var pendingPlayback: PendingPlayback?
+    private var pendingTimeout: DispatchWorkItem?
+    /// Margen para la confirmación. Música confirma en menos de medio segundo; el canal
+    /// universal consulta cada 3 s con el notch cerrado, así que necesita algo más. Si no
+    /// llega, se muestra lo último que dijo la fuente.
+    private static let confirmTimeout: TimeInterval = 5
 
     private var pendingMusicInfo: [AnyHashable: Any]?
     private var musicWork: DispatchWorkItem?
@@ -109,6 +152,7 @@ final class MediaController {
     private func applyMusic(_ info: [AnyHashable: Any]?) {
         let state = info?["Player State"] as? String
         // Al cerrar Música llega "Stopped": no se le pregunta nada o se volvería a abrir.
+        musicReportedAt = Date()
         if state == "Stopped" || state == nil {
             musicTrack = nil
             publish()
@@ -118,10 +162,12 @@ final class MediaController {
             refreshMusic() // emisoras y algunos casos raros no traen el nombre
             return
         }
-        let id = (info?["PersistentID"]).map { "\($0)" } ?? title
+        let artist = info?["Artist"] as? String ?? ""
         musicTrack = MediaTrack(
-            source: .music, id: "music:\(id)", title: title,
-            artist: info?["Artist"] as? String ?? "",
+            source: .music,
+            id: AppleMusic.trackID(title: title, artist: artist, album: info?["Album"] as? String ?? ""),
+            title: title,
+            artist: artist,
             isPlaying: state == "Playing"
         )
         publish()
@@ -130,6 +176,7 @@ final class MediaController {
     private func refreshMusic() {
         AppleMusic.fetchTrack { [weak self] track in
             guard let self else { return }
+            self.musicReportedAt = Date()
             self.musicTrack = track
             self.publish()
         }
@@ -140,11 +187,14 @@ final class MediaController {
     /// Manda la otra app cuando el sistema la da como «lo que suena», salvo que esté en pausa
     /// y Música esté sonando.
     private func publish() {
+        settlePendingPlayback()
+        let music = applyingPending(to: musicTrack)
+        let external = applyingPending(to: externalTrack)
         let next: MediaTrack?
-        if let external = externalTrack, !(musicTrack?.isPlaying == true && !external.isPlaying) {
+        if let external, !(music?.isPlaying == true && !external.isPlaying) {
             next = external
         } else {
-            next = musicTrack
+            next = music
         }
 
         let trackChanged = next?.id != shown?.id
@@ -154,6 +204,90 @@ final class MediaController {
             NowPlaying(title: $0.title, artist: displayArtist(for: $0), artwork: artwork, isPlaying: $0.isPlaying)
         }
         if trackChanged, let next { loadArtwork(for: next, retries: 3) }
+    }
+
+    // MARK: - Orden pendiente
+
+    /// Mira si la fuente ya confirmó la orden pendiente o si ya no tiene sentido esperarla.
+    private func settlePendingPlayback() {
+        guard let pending = pendingPlayback else { return }
+        // Sin objeto (cambió la pista o la app se cerró): a partir de aquí manda la fuente.
+        guard let source = sourceTrack(id: pending.trackID) else {
+            clearPendingPlayback()
+            return
+        }
+        if source.source == .music, let executed = pending.executedAt,
+           source.isPlaying != pending.isPlaying,
+           musicReportedAt.timeIntervalSince(executed) > Self.echoWindow {
+            clearPendingPlayback() // cambiado fuera del notch (ver `echoWindow`)
+            return
+        }
+        if pending.awaitingChange {
+            // Aún con el dato de antes de la orden: espera a ver que la fuente se mueve.
+            if source.isPlaying != pending.isPlaying { pendingPlayback?.awaitingChange = false }
+        } else if source.isPlaying == pending.isPlaying {
+            clearPendingPlayback() // confirmada
+        }
+    }
+
+    /// La pista tal como la informa su fuente, sin la orden pendiente aplicada.
+    private func sourceTrack(id: String) -> MediaTrack? {
+        [musicTrack, externalTrack].compactMap { $0 }.first { $0.id == id }
+    }
+
+    /// La pista tal como debe verse: con el estado pedido si hay una orden pendiente para ella.
+    private func applyingPending(to track: MediaTrack?) -> MediaTrack? {
+        guard var track, let pending = pendingPlayback, track.id == pending.trackID else { return track }
+        track.isPlaying = pending.isPlaying
+        return track
+    }
+
+    private func clearPendingPlayback() {
+        pendingPlayback = nil
+        pendingTimeout?.cancel()
+        pendingTimeout = nil
+    }
+
+    /// Si la confirmación no llega (la orden se perdió o la app no respondió), se deja de
+    /// suponer y se muestra lo último que dijo la fuente. No se vuelve a preguntar a Música: ya
+    /// avisa ella de cada cambio, y si AppleScript fallara (permiso denegado) la respuesta
+    /// vacía quitaría del notch una canción que sigue sonando.
+    private func schedulePendingTimeout() {
+        pendingTimeout?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.clearPendingPlayback()
+            self.publish()
+        }
+        pendingTimeout = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.confirmTimeout, execute: work)
+    }
+
+    /// Comprobación de la orden a Música pasado `musicRetryDelay`: confirmada si Música ya
+    /// está como se pidió (aunque el estado intermedio se perdiera al juntar avisos), y si no,
+    /// segunda petición. Solo con órdenes explícitas: repetir «alternar» desharía la primera.
+    private func scheduleMusicRetry(_ command: MediaCommand, serial: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.musicRetryDelay) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, let pending = self.pendingPlayback, pending.serial == serial else { return }
+                if self.sourceTrack(id: pending.trackID)?.isPlaying == pending.isPlaying {
+                    self.clearPendingPlayback()
+                    self.publish()
+                } else {
+                    self.sendToMusic(command, serial: serial)
+                }
+            }
+        }
+    }
+
+    /// Manda la orden a Música y anota cuándo la ejecuta de verdad (la cola de AppleScript
+    /// puede estar ocupada con una carátula): desde ahí se cuenta `echoWindow`.
+    private func sendToMusic(_ command: MediaCommand, serial: Int) {
+        if pendingPlayback?.serial == serial { pendingPlayback?.executedAt = nil }
+        AppleMusic.send(command) { [weak self] in
+            guard let self, self.pendingPlayback?.serial == serial else { return }
+            self.pendingPlayback?.executedAt = Date()
+        }
     }
 
     private func displayArtist(for track: MediaTrack) -> String {
@@ -189,14 +323,39 @@ final class MediaController {
         guard now.timeIntervalSince(lastCommand) > 0.25 else { return }
         lastCommand = now
 
-        if command == .playPause {
-            // La interfaz responde al instante; el canal confirma después.
-            model.nowPlaying?.isPlaying.toggle()
-            shown?.isPlaying.toggle()
+        var outgoing = command
+        let wanted: Bool? = switch command {
+        case .playPause: !track.isPlaying
+        case .play: true
+        case .pause: false
+        case .next, .previous: nil
+        }
+        if let wanted {
+            // La interfaz responde al instante; lo pedido se mantiene hasta que la fuente lo
+            // confirme (ver `PendingPlayback`).
+            commandSerial += 1
+            pendingPlayback = PendingPlayback(
+                trackID: track.id, isPlaying: wanted,
+                awaitingChange: sourceTrack(id: track.id)?.isPlaying == wanted,
+                serial: commandSerial
+            )
+            schedulePendingTimeout()
+            publish()
+            // A Música se le pide el estado, no «alternar»: a veces ignora una segunda
+            // pulsación rápida, y alternando el notch quedaba al revés de lo que sonaba y la
+            // siguiente pulsación hacía lo contrario de lo que se veía. Así el resultado es
+            // siempre lo último que se pidió. A las demás apps se les sigue mandando «alternar»:
+            // no todas atienden «reproducir» y «pausar» por separado.
+            if track.source == .music {
+                outgoing = wanted ? .play : .pause
+                scheduleMusicRetry(outgoing, serial: commandSerial)
+            }
         }
         switch track.source {
-        case .music: AppleMusic.send(command)
-        case .app: UniversalNowPlaying.send(command)
+        case .music:
+            // Solo reproducir/pausar llevan orden pendiente; siguiente y anterior van directas.
+            if wanted != nil { sendToMusic(outgoing, serial: commandSerial) } else { AppleMusic.send(outgoing) }
+        case .app: UniversalNowPlaying.send(outgoing)
         }
     }
 
@@ -230,6 +389,15 @@ enum AppleMusic {
     static let bundleID = "com.apple.Music"
     private static let queue = DispatchQueue(label: "local.minotch.music", qos: .userInitiated)
 
+    /// Identidad de una pista de Música, igual venga del aviso o de AppleScript. No se usa el
+    /// identificador persistente: el aviso no lo trae para las canciones del catálogo que no
+    /// están en la biblioteca, y cuando lo trae es un número, mientras que AppleScript lo da en
+    /// hexadecimal. Con identidades distintas para la misma canción, cada cambio de vía parecía
+    /// otra pista: se borraba y recargaba la carátula y se perdía la orden pendiente.
+    static func trackID(title: String, artist: String, album: String) -> String {
+        "music:\(title)\u{1F}\(artist)\u{1F}\(album)"
+    }
+
     static var isRunning: Bool {
         !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty
     }
@@ -242,7 +410,7 @@ enum AppleMusic {
                 set pState to player state as text
                 try
                     set t to current track
-                    return {pState, name of t, artist of t, persistent ID of t}
+                    return {pState, name of t, artist of t, album of t}
                 on error
                     return {pState}
                 end try
@@ -251,11 +419,12 @@ enum AppleMusic {
             if let result, result.numberOfItems >= 4,
                let state = result.atIndex(1)?.stringValue, state != "stopped",
                let title = result.atIndex(2)?.stringValue, !title.isEmpty {
+                let artist = result.atIndex(3)?.stringValue ?? ""
                 track = MediaTrack(
                     source: .music,
-                    id: "music:\(result.atIndex(4)?.stringValue ?? title)",
+                    id: trackID(title: title, artist: artist, album: result.atIndex(4)?.stringValue ?? ""),
                     title: title,
-                    artist: result.atIndex(3)?.stringValue ?? "",
+                    artist: artist,
                     isPlaying: state == "playing"
                 )
             }
@@ -274,15 +443,21 @@ enum AppleMusic {
         }
     }
 
-    static func send(_ command: MediaCommand) {
+    /// `executed` se llama en el hilo principal en cuanto Música ha recibido la orden.
+    static func send(_ command: MediaCommand, executed: (@MainActor () -> Void)? = nil) {
         guard isRunning else { return }
         let verb: String
         switch command {
         case .playPause: verb = "playpause"
+        case .play: verb = "play"
+        case .pause: verb = "pause"
         case .next: verb = "next track"
         case .previous: verb = "previous track"
         }
-        queue.async { execute(verb) }
+        queue.async {
+            execute(verb)
+            if let executed { Task { @MainActor in executed() } }
+        }
     }
 
     @discardableResult

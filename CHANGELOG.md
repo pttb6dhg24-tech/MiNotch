@@ -15,6 +15,11 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - Al pausar la música, sigue en el notch 8 segundos antes de recogerse: pausar y reanudar ya no lo hace desaparecer y volver. Si se había ocultado todo con el gesto, sigue oculto.
 - Las dos animaciones las ejecuta Core Animation en el servidor de ventanas: la app no trabaja en cada fotograma. Las barras van a 30 fotogramas por segundo y el anillo a unos pocos.
 
+### Corregido
+- Al pausar desde el notch, la música se veía parar, arrancar y volver a parar. Música avisa dos veces al cambiar de estado y el primer aviso aún lleva el estado anterior; el segundo puede tardar más de lo que se esperaba (hasta unos 220 ms). Ahora lo pedido desde el notch se mantiene hasta que la fuente lo confirma (o 5 s, si no llega).
+- Con Música, el botón de reproducir/pausa ya no manda «alternar» sino el estado concreto (reproducir o pausar). Música ignora «reproducir» si llega antes de unos 0,3 s tras una pausa: con dos pulsaciones rápidas la segunda se perdía y el notch quedaba al revés de lo que sonaba. Ahora, si al segundo no ha confirmado, se le vuelve a pedir una vez (salvo que entretanto se haya cambiado desde fuera del notch, que entonces manda).
+- Una misma canción de Música tenía dos identidades según llegara por aviso o por AppleScript, así que al primer aviso tras arrancar o despertar parecía otra pista: la carátula se borraba y se volvía a cargar. Ahora ambas vías la identifican por título, artista y álbum.
+
 ## [0.2.0] - 2026-12-15
 
 ### Añadido
