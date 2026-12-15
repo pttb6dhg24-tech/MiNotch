@@ -134,6 +134,8 @@ final class NotchModel {
     var isPeeking = false
     /// `true` mientras encoge tras dejar de crecer: la silueta no se oculta hasta el final.
     var isUnpeeking = false
+    /// Desplazamiento elástico del contenido mientras se arrastra el notch cerrado.
+    var dragOffset: CGFloat = 0
 
     private(set) var compactChoice: CompactChoice = .automatic
     /// Actividades que había cuando se eligió: si cambian, se vuelve a lo automático.

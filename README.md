@@ -42,7 +42,7 @@ Utilidad nativa para el notch de los MacBook. En reposo no se ve: el notch sigue
   - Música o vídeo: mini carátula a la izquierda e indicador a la derecha.
   - Pomodoro: anillo de progreso a la izquierda y minutos que quedan a la derecha («24m»; el último minuto, en segundos). Naranja para concentrarse, verde para el descanso.
   - Las dos cosas: carátula a la izquierda y anillo con los minutos dentro a la derecha (el último minuto se lee «1»).
-- **Gesto lateral.** Deslizar dos dedos hacia un lado sobre el notch cambia lo que enseña en reposo: todo, solo la música, solo el Pomodoro o nada. Vuelve a lo automático cuando algo empieza o termina.
+- **Gesto lateral.** Pulsar el notch y arrastrar hacia un lado (o deslizar dos dedos en el trackpad) cambia lo que enseña en reposo: todo, solo la música, solo el Pomodoro o nada. Un clic rápido, en cambio, lo abre. Vuelve a lo automático cuando algo empieza o termina.
 - **Pantalla completa.** En una app o un vídeo a pantalla completa de macOS (el botón verde, o la pantalla completa de YouTube en Safari o Chrome) el notch cerrado no enseña nada; se puede desactivar. Un clic en el notch o ⌥Espacio lo siguen abriendo. Las apps que llenan la pantalla sin usar ese modo, como algunos juegos, no se detectan.
 - **Desplegado** (clic en el notch, o ⌥Espacio):
   - Carátula, título y artista de lo que suena, con anterior, reproducir/pausa y siguiente.
@@ -126,7 +126,7 @@ defaults delete local.minotch
 |---|---|
 | Desplegar | Clic en el notch, o ⌥Espacio. Para que se abra solo con dejar el ratón encima 0,15 s: icono de la barra de menús → **Abrir al pasar el ratón** |
 | Recoger | Sacar el ratón, hacer clic fuera, o ⌥Espacio otra vez |
-| Cambiar lo que se ve en reposo | Dos dedos hacia un lado sobre el notch (trackpad o Magic Mouse) |
+| Cambiar lo que se ve en reposo | Pulsar el notch y arrastrar hacia un lado, o dos dedos hacia un lado sobre él (trackpad o Magic Mouse) |
 | Pantalla completa | Icono de la barra de menús → **Ocultar en pantalla completa** (activado de serie) |
 | Silenciar el Mac | Clic en el icono del altavoz, a la izquierda de la barra de volumen; otro clic lo devuelve |
 | Sonido ambiental | **Lluvia** y **Ruido marrón** se encienden y apagan por separado; se pueden mezclar |
@@ -149,7 +149,7 @@ La ventana mide siempre lo mismo que el estado desplegado y la animación ocurre
 
 ### El ratón
 
-Cerrado, la ventana tiene `ignoresMouseEvents = true`: cualquier clic pasa a lo que haya debajo. Para saber si el cursor llega al notch se usa un monitor global de movimiento del ratón, que solo despierta a la app cuando el ratón se mueve y hace una comprobación de rectángulo. Con el cursor sobre el notch, este crece (12 puntos por lado y 6 hacia abajo, con un contorno fino y una pequeña barra de agarre, para que se note que se puede pulsar incluso sobre una barra de menús oscura) y la ventana empieza a recibir el ratón, solo en esa zona: un clic lo despliega y el gesto lateral llega a MiNotch en lugar de a la app de debajo. Al salir, vuelve a dejarlo pasar todo.
+Cerrado, la ventana tiene `ignoresMouseEvents = true`: cualquier clic pasa a lo que haya debajo. Para saber si el cursor llega al notch se usa un monitor global de movimiento del ratón, que solo despierta a la app cuando el ratón se mueve y hace una comprobación de rectángulo. Con el cursor sobre el notch, este crece (12 puntos por lado y 6 hacia abajo, con un contorno fino y una pequeña barra de agarre, para que se note que se puede pulsar incluso sobre una barra de menús oscura) y la ventana empieza a recibir el ratón, solo en esa zona: un clic rápido lo despliega, pulsar y arrastrar hacia un lado cambia lo que enseña, y el gesto con dos dedos llega a MiNotch en lugar de a la app de debajo. Clic y arrastre se distinguen al soltar: si el ratón se movió menos de 6 puntos es un clic; si se arrastró 30 puntos en horizontal, el contenido sigue al ratón con resistencia elástica, cambia una vez con un toque háptico y al soltar no se abre. Al salir, vuelve a dejarlo pasar todo.
 
 Abrir con un clic, y no al pasar el ratón, es lo que deja sitio al gesto: si el panel se abriera solo, el gesto casi nunca llegaría a tiempo. Quien prefiera abrir al pasar el ratón puede activarlo en el menú; entonces se despliega tras 0,15 s con el cursor encima.
 

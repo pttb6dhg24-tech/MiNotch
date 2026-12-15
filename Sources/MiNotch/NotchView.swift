@@ -9,6 +9,9 @@ struct NotchView: View {
     var body: some View {
         let expanded = model.isExpanded
         let size = model.shapeSize
+        // Al arrastrar el notch cerrado, la silueta se estira hacia ese lado tanto como se mueve
+        // el contenido: el borde de fuera acompaña y nada queda recortado.
+        let stretch = expanded ? 0 : model.dragOffset
         let shape = NotchShape(
             topRadius: expanded ? NotchMetrics.openTopRadius : NotchMetrics.closedTopRadius,
             bottomRadius: expanded ? NotchMetrics.openBottomRadius
@@ -31,7 +34,8 @@ struct NotchView: View {
                             .transition(.opacity)
                     }
                 }
-                .frame(width: size.width, height: size.height)
+                .frame(width: size.width + abs(stretch), height: size.height)
+                .offset(x: stretch / 2)
 
             // El contenido tiene SIEMPRE su tamaño final: lo único que cambia en cada fotograma
             // es la máscara. Así la animación no recalcula el layout de textos y botones, solo
@@ -50,7 +54,9 @@ struct NotchView: View {
             }
             .frame(width: model.canvasSize.width, height: model.canvasSize.height, alignment: .top)
             .mask(alignment: .top) {
-                Rectangle().frame(width: size.width, height: size.height)
+                Rectangle()
+                    .frame(width: size.width + abs(stretch), height: size.height)
+                    .offset(x: stretch / 2)
             }
         }
         // Visible u oculta de golpe: si la opacidad siguiera al muelle, el negro se vería
@@ -84,6 +90,9 @@ private struct ClosedContent: View {
         }
         .id(layout)
         .transition(.opacity.animation(.easeOut(duration: 0.15)))
+        // Fuera de la identidad: la vista que sale y la que entra se mueven juntas.
+        // Sigue al arrastre con resistencia; la silueta se estira lo mismo (ver NotchView).
+        .offset(x: model.dragOffset)
         // Centrado en lo que mida: al crecer, el contenido baja con la silueta.
         .frame(width: model.closedSize.width, height: model.closedSize.height)
         .overlay(alignment: .bottom) {
