@@ -28,7 +28,7 @@ enum MediaCommand {
 ///   distribuida `com.apple.Music.playerInfo` (que ya trae título, artista y estado). Al pausar o
 ///   reanudar llegan dos avisos seguidos y el primero aún lleva el estado anterior; se espera
 ///   0,15 s para quedarse con el segundo, pero al pausar el segundo puede tardar más (medido:
-///   entre 90 y 220 ms), así que esa espera no basta por sí sola (ver `PendingPlayback`). Solo
+///   entre 90 y 230 ms), así que esa espera no basta por sí sola (ver `PendingPlayback`). Solo
 ///   se le pregunta por AppleScript (carátula, estado inicial) si ya está abierta: nunca se lanza.
 /// - Resto (YouTube en el navegador, Spotify, pódcast…): canal universal de solo lectura,
 ///   `UniversalNowPlaying`, que consulta cada 3 s con el notch cerrado y cada 1 s abierto.
