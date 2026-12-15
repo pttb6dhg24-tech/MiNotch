@@ -7,9 +7,9 @@ import SwiftUI
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let model = NotchModel()
     private var controller: NotchController!
-    private var media: MediaController!
+    private var media: MediaController?
     private var focus: FocusEngine!
-    private var volume: SystemVolume!
+    private var volume: SystemVolume?
     private var loginItem: NSMenuItem!
     private var hotKey: GlobalHotKey?
     private var statusItem: NSStatusItem!
@@ -17,11 +17,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         controller = NotchController(model: model)
-        media = MediaController(model: model)
+        // En la vista previa de depuración las fuentes reales no se arrancan: borrarían los
+        // datos de ejemplo al instante.
+        if !Self.isPreview { media = MediaController(model: model) }
         focus = FocusEngine(model: model)
-        volume = SystemVolume(model: model)
+        if !Self.isPreview { volume = SystemVolume(model: model) }
         controller.onExpandedChange = { [weak self] open in
-            self?.media.setPanelOpen(open)
+            self?.media?.setPanelOpen(open)
             self?.focus.setPanelOpen(open)
         }
         let hotKey = GlobalHotKey(keyCode: kVK_Space, modifiers: optionKey) { [weak self] in
@@ -42,6 +44,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         media?.shutdown()
         focus?.shutdown()
+    }
+
+    private static var isPreview: Bool {
+        #if DEBUG
+        return ProcessInfo.processInfo.environment["MINOTCH_PREVIEW"] == "1"
+        #else
+        return false
+        #endif
     }
 
     // MARK: - Barra de menús
@@ -96,8 +106,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// `MINOTCH_PREVIEW=1 swift run` muestra datos de ejemplo para revisar el estado cerrado.
     private func loadPreviewIfRequested() {
         guard ProcessInfo.processInfo.environment["MINOTCH_PREVIEW"] == "1" else { return }
-        model.nowPlaying = NowPlaying(title: "Canción de ejemplo", artist: "Artista", artwork: nil, isPlaying: true)
-        model.focusProgress = 0.4
+        model.nowPlaying = NowPlaying(title: "Título de la canción", artist: "Artista",
+                                      artwork: Self.sampleArtwork(), isPlaying: true)
+        model.focusProgress = 0.42
+        model.focusRunning = true
+        model.focusRemaining = 14 * 60 + 32
+        model.ambientActive = [.rain]
+        model.ambientVolume = 0.6
+        model.systemVolume = 0.45
+    }
+
+    /// Carátula de ejemplo dibujada aquí mismo (sin imágenes de terceros).
+    private static func sampleArtwork() -> NSImage {
+        NSImage(size: NSSize(width: 132, height: 132), flipped: false) { rect in
+            NSColor(calibratedRed: 0.20, green: 0.27, blue: 0.33, alpha: 1).setFill()
+            rect.fill()
+            NSColor(calibratedWhite: 1, alpha: 0.85).setFill()
+            NSBezierPath(ovalIn: NSRect(x: 30, y: 30, width: 72, height: 72)).fill()
+            NSColor(calibratedRed: 0.20, green: 0.27, blue: 0.33, alpha: 1).setFill()
+            NSBezierPath(ovalIn: NSRect(x: 58, y: 58, width: 16, height: 16)).fill()
+            return true
+        }
     }
 
     /// `MINOTCH_SNAPSHOT=/carpeta swift run` guarda PNG de cada estado y termina. Sirve para
@@ -107,7 +136,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let states: [(String, Bool)] = [("cerrado", false), ("abierto", true)]
         for (name, expanded) in states {
             model.isExpanded = expanded
-            let renderer = ImageRenderer(content: NotchView(model: model).background(Color(white: 0.85)))
+            let renderer = ImageRenderer(content: NotchView(model: model).background(Color(white: 0.17)))
             renderer.scale = 2
             if let image = renderer.cgImage {
                 let rep = NSBitmapImageRep(cgImage: image)
