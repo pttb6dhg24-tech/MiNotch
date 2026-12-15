@@ -9,6 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var controller: NotchController!
     private var media: MediaController!
     private var focus: FocusEngine!
+    private var volume: SystemVolume!
     private var loginItem: NSMenuItem!
     private var hotKey: GlobalHotKey?
     private var statusItem: NSStatusItem!
@@ -18,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller = NotchController(model: model)
         media = MediaController(model: model)
         focus = FocusEngine(model: model)
+        volume = SystemVolume(model: model)
         controller.onExpandedChange = { [weak self] open in
             self?.media.setPanelOpen(open)
             self?.focus.setPanelOpen(open)

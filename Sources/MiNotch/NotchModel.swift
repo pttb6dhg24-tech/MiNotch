@@ -24,6 +24,12 @@ enum NotchMetrics {
     static let spring = Animation.spring(response: 0.30, dampingFraction: 0.86)
 }
 
+/// Órdenes del volumen del sistema. Las conecta `SystemVolume`.
+struct VolumeActions {
+    var set: (Double) -> Void = { _ in }
+    var toggleMute: () -> Void = {}
+}
+
 /// Órdenes del Pomodoro y del sonido ambiental. Las conecta `FocusEngine`.
 struct FocusActions {
     var toggleRun: () -> Void = {}
@@ -86,6 +92,11 @@ final class NotchModel {
     var ambientActive: Set<AmbientSound> = []
     var ambientVolume = 0.5
     @ObservationIgnored var focusActions = FocusActions()
+
+    /// Volumen del sistema 0…1; `nil` si la salida actual no permite cambiarlo.
+    var systemVolume: Double?
+    var systemMuted = false
+    @ObservationIgnored var volumeActions = VolumeActions()
 
     // MARK: - Geometría derivada
 
