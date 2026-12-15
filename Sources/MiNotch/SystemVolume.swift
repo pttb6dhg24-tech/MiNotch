@@ -13,6 +13,8 @@ final class SystemVolume {
     private var defaultListener: AudioObjectPropertyListenerBlock?
     /// Volumen antes de silenciar, para dispositivos sin propiedad de silencio propia.
     private var volumeBeforeMute: Float = 0.5
+    /// Silencio simulado (volumen a 0) en salidas sin silencio propio.
+    private var fallbackMuted = false
 
     private static let volumeAddress = AudioObjectPropertyAddress(
         mSelector: kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
@@ -59,6 +61,7 @@ final class SystemVolume {
             return
         }
         device = id
+        fallbackMuted = false
 
         for template in [Self.volumeAddress, Self.muteAddress] {
             var address = template
@@ -92,7 +95,12 @@ final class SystemVolume {
             return
         }
         model.systemVolume = Double(volume)
-        model.systemMuted = getUInt32(Self.muteAddress).map { $0 != 0 } ?? false
+        if isSettable(Self.muteAddress) {
+            model.systemMuted = getUInt32(Self.muteAddress).map { $0 != 0 } ?? false
+        } else {
+            if volume > 0 { fallbackMuted = false } // alguien subió el volumen por otra vía
+            model.systemMuted = fallbackMuted
+        }
     }
 
     private func setVolume(_ value: Double) {
@@ -101,20 +109,28 @@ final class SystemVolume {
         // Subir el volumen quita el silencio, como con las teclas del teclado.
         if volume > 0, model.systemMuted, isSettable(Self.muteAddress) { setUInt32(Self.muteAddress, 0) }
         model.systemVolume = Double(volume)
-        if volume > 0 { model.systemMuted = false }
+        if volume > 0 {
+            fallbackMuted = false
+            model.systemMuted = false
+        }
     }
 
     private func toggleMute() {
-        let mute = !model.systemMuted
         if isSettable(Self.muteAddress) {
+            let mute = !model.systemMuted
             setUInt32(Self.muteAddress, mute ? 1 : 0)
-        } else if mute {
-            volumeBeforeMute = getFloat(Self.volumeAddress) ?? 0.5
+            model.systemMuted = mute
+        } else if !fallbackMuted {
+            let current = getFloat(Self.volumeAddress) ?? 0
+            if current > 0 { volumeBeforeMute = current }
+            fallbackMuted = true // antes de escribir: el aviso de cambio llega enseguida
             setFloat(Self.volumeAddress, 0)
+            model.systemMuted = true
         } else {
+            fallbackMuted = false
             setFloat(Self.volumeAddress, max(volumeBeforeMute, 0.05))
+            model.systemMuted = false
         }
-        model.systemMuted = mute
     }
 
     // MARK: - CoreAudio

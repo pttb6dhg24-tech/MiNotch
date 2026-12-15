@@ -282,11 +282,6 @@ private struct AmbientControls: View {
 private struct FocusPanel: View {
     let model: NotchModel
 
-    private static func format(_ seconds: TimeInterval) -> String {
-        let total = max(0, Int(seconds))
-        return String(format: "%02d:%02d", total / 60, total % 60)
-    }
-
     var body: some View {
         let actions = model.focusActions
         let preset = model.focusPreset
@@ -297,12 +292,16 @@ private struct FocusPanel: View {
                     Text(preset.isBreak ? "Descanso" : "Enfoque")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.white.opacity(0.5))
-                    Text(Self.format(model.focusRemaining))
-                        .font(.system(size: 26, weight: .medium))
-                        .monospacedDigit()
-                        .foregroundStyle(.white.opacity(started && !model.focusRunning ? 0.55 : 0.95))
-                        .contentTransition(.numericText(countsDown: true))
-                        .animation(.easeOut(duration: 0.2), value: model.focusRemaining)
+                    Group {
+                        if model.isPulsing {
+                            // Fin del bloque con el panel abierto: el reloj parpadea, sin sonido.
+                            TimerText(seconds: model.focusRemaining, dimmed: false)
+                                .phaseAnimator([1.0, 0.25]) { content, phase in content.opacity(phase) }
+                                    animation: { _ in .easeInOut(duration: 0.6) }
+                        } else {
+                            TimerText(seconds: model.focusRemaining, dimmed: started && !model.focusRunning)
+                        }
+                    }
                 }
                 Spacer(minLength: 0)
                 Button { actions.reset() } label: { Image(systemName: "arrow.counterclockwise") }
@@ -333,7 +332,7 @@ private struct FocusPanel: View {
                     Text("Auto-ambiente")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.white.opacity(0.55))
-                        .help("Al empezar un enfoque, pone el último sonido ambiental. Nunca por los altavoces del Mac: solo con auriculares o altavoces externos.")
+                        .help("Al empezar un enfoque, pone el último sonido ambiental. Nunca por los altavoces del Mac: solo con auriculares o altavoces externos, y se apaga si la salida vuelve a los altavoces.")
                     Spacer(minLength: 0)
                     MiniSwitch(
                         isOn: Binding(get: { model.autoAmbient }, set: { actions.setAutoAmbient($0) }),
@@ -343,6 +342,21 @@ private struct FocusPanel: View {
                 .frame(height: 14)
             }
         }
+    }
+}
+
+private struct TimerText: View {
+    let seconds: TimeInterval
+    let dimmed: Bool
+
+    var body: some View {
+        let total = max(0, Int(seconds))
+        Text(String(format: "%02d:%02d", total / 60, total % 60))
+            .font(.system(size: 26, weight: .medium))
+            .monospacedDigit()
+            .foregroundStyle(.white.opacity(dimmed ? 0.55 : 0.95))
+            .contentTransition(.numericText(countsDown: true))
+            .animation(.easeOut(duration: 0.2), value: total)
     }
 }
 
