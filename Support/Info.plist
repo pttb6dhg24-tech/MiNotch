@@ -22,6 +22,8 @@
 	<string>14.0</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>MiNotch necesita controlar Música para mostrar la canción actual, su carátula y los controles de reproducción.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 </dict>

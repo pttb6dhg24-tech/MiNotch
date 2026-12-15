@@ -6,12 +6,15 @@ import SwiftUI
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let model = NotchModel()
     private var controller: NotchController!
+    private var media: MediaController!
     private var hotKey: GlobalHotKey?
     private var statusItem: NSStatusItem!
     private var toggleItem: NSMenuItem!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         controller = NotchController(model: model)
+        media = MediaController(model: model)
+        controller.onExpandedChange = { [weak self] open in self?.media.setPanelOpen(open) }
         let hotKey = GlobalHotKey(keyCode: kVK_Space, modifiers: optionKey) { [weak self] in
             self?.controller.toggleFromShortcut()
         }
@@ -25,6 +28,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         loadPreviewIfRequested()
         renderSnapshotsIfRequested()
         #endif
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        media?.shutdown()
     }
 
     // MARK: - Barra de menús
