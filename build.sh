@@ -3,6 +3,7 @@
 #
 #   ./build.sh            compila y empaqueta
 #   ./build.sh install    además lo copia a /Applications y lo abre
+#   ./build.sh dmg        además crea la imagen de disco para repartirlo
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -12,8 +13,8 @@ if ! xcode-select -p >/dev/null 2>&1; then
 fi
 
 case "${1:-}" in
-    ""|install) ;;
-    *) echo "Uso: ./build.sh [install]" >&2; exit 2 ;;
+    ""|install|dmg) ;;
+    *) echo "Uso: ./build.sh [install|dmg]" >&2; exit 2 ;;
 esac
 
 # El icono se genera desde código; solo hace falta regenerarlo si no existe.
@@ -45,4 +46,16 @@ if [[ "${1:-}" == "install" ]]; then
     cp -R "$APP" "$DEST"
     open "$DEST"
     echo "Instalado en $DEST"
+fi
+
+if [[ "${1:-}" == "dmg" ]]; then
+    # Imagen de disco clásica: la app junto a un acceso a Aplicaciones, para arrastrarla.
+    DMG="build/MiNotch-$VERSION.dmg"
+    STAGE="$(mktemp -d)"
+    trap 'rm -rf "$STAGE"' EXIT
+    cp -R "$APP" "$STAGE/"
+    ln -s /Applications "$STAGE/Applications"
+    rm -f "$DMG"
+    hdiutil create -volname "MiNotch" -srcfolder "$STAGE" -ov -format UDZO "$DMG" >/dev/null
+    echo "Imagen de disco: $DMG"
 fi
