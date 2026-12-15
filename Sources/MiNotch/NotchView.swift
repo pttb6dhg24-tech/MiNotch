@@ -1,0 +1,444 @@
+import SwiftUI
+
+/// Vista raíz. Ocupa un lienzo fijo (el del estado abierto) y dibuja la silueta arriba y
+/// centrada; lo que queda fuera de la silueta es transparente y, con el notch cerrado, la
+/// ventana además ignora el ratón.
+struct NotchView: View {
+    let model: NotchModel
+
+    var body: some View {
+        let expanded = model.isExpanded
+        let size = model.shapeSize
+        let shape = NotchShape(
+            topRadius: expanded ? NotchMetrics.openTopRadius : NotchMetrics.closedTopRadius,
+            bottomRadius: expanded ? NotchMetrics.openBottomRadius : NotchMetrics.closedBottomRadius
+        )
+
+        ZStack(alignment: .top) {
+            shape
+                .fill(Color.black)
+                .overlay {
+                    // Borde casi imperceptible solo al desplegarse: lo separa de un fondo oscuro
+                    // sin dibujar una línea por arriba, donde se funde con el bisel.
+                    if expanded {
+                        NotchShape(topRadius: shape.topRadius, bottomRadius: shape.bottomRadius, closed: false)
+                            .stroke(Color.white.opacity(0.08), lineWidth: 0.5)
+                            .transition(.opacity)
+                    }
+                }
+                .frame(width: size.width, height: size.height)
+
+            // El contenido tiene SIEMPRE su tamaño final: lo único que cambia en cada fotograma
+            // es la máscara. Así la animación no recalcula el layout de textos y botones, solo
+            // recorta (operación de composición, sin trabajo en la CPU por fotograma).
+            ZStack(alignment: .top) {
+                if expanded {
+                    ExpandedContent(model: model)
+                        .transition(.asymmetric(
+                            insertion: .opacity.combined(with: .scale(scale: 0.96, anchor: .top)),
+                            removal: .opacity.animation(.easeIn(duration: 0.08))
+                        ))
+                } else {
+                    ClosedContent(model: model)
+                        .transition(.opacity.animation(.easeOut(duration: 0.12)))
+                }
+            }
+            .frame(width: model.canvasSize.width, height: model.canvasSize.height, alignment: .top)
+            .mask(alignment: .top) {
+                Rectangle().frame(width: size.width, height: size.height)
+            }
+        }
+        // Visible u oculta de golpe: si la opacidad siguiera al muelle, el negro se vería
+        // translúcido mientras crece o se recoge.
+        .animation(nil) { $0.opacity(model.isIdle ? 0 : 1) }
+        .frame(width: model.canvasSize.width, height: model.canvasSize.height, alignment: .top)
+        .animation(NotchMetrics.spring, value: expanded)
+        .animation(NotchMetrics.spring, value: model.hasWings)
+        .animation(NotchMetrics.spring, value: model.hasLip)
+        .preferredColorScheme(.dark)
+    }
+}
+
+// MARK: - Cerrado
+
+/// Reposo: alas con mini carátula e indicador, y la barra del Pomodoro bajo el notch.
+private struct ClosedContent: View {
+    let model: NotchModel
+
+    var body: some View {
+        let size = model.closedSize
+        ZStack(alignment: .top) {
+            if let playing = model.nowPlaying {
+                HStack(spacing: 0) {
+                    ArtworkView(image: playing.artwork, side: 18, radius: 4)
+                        .frame(width: NotchMetrics.wingWidth)
+                    Spacer(minLength: 0)
+                    PlaybackIndicator(isPlaying: playing.isPlaying)
+                        .frame(width: NotchMetrics.wingWidth)
+                }
+                .frame(height: model.notchSize.height)
+                .transition(.opacity)
+            }
+
+            if let progress = model.focusProgress {
+                FocusLip(progress: progress, width: size.width - 24)
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                    .padding(.bottom, 1)
+                    .transition(.opacity)
+            }
+        }
+        .frame(width: size.width, height: size.height, alignment: .top)
+    }
+}
+
+/// Indicador estático: sin animación continua para no gastar CPU mientras suena algo.
+private struct PlaybackIndicator: View {
+    let isPlaying: Bool
+
+    var body: some View {
+        Image(systemName: isPlaying ? "waveform" : "pause.fill")
+            .font(.system(size: isPlaying ? 12 : 9, weight: .semibold))
+            .foregroundStyle(.white.opacity(isPlaying ? 0.85 : 0.5))
+            .contentTransition(.symbolEffect(.replace))
+            .accessibilityLabel(isPlaying ? "Reproduciendo" : "En pausa")
+    }
+}
+
+private struct FocusLip: View {
+    let progress: Double
+    let width: CGFloat
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            Capsule().fill(.white.opacity(0.14))
+            Capsule().fill(.white.opacity(0.85))
+                .frame(width: max(2, width * min(max(progress, 0), 1)))
+        }
+        .frame(width: width, height: 2)
+        .accessibilityElement()
+        .accessibilityLabel("Progreso del Pomodoro")
+        .accessibilityValue("\(Int(progress * 100)) %")
+    }
+}
+
+// MARK: - Abierto
+
+private struct ExpandedContent: View {
+    let model: NotchModel
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 16) {
+            VStack(alignment: .leading, spacing: 12) {
+                MediaRow(nowPlaying: model.nowPlaying)
+                AmbientControls()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Rectangle()
+                .fill(.white.opacity(0.08))
+                .frame(width: 0.5)
+                .padding(.vertical, 2)
+
+            FocusPanel()
+                .frame(width: 188)
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, model.notchSize.height + 8)
+        .padding(.bottom, 16)
+        .frame(width: model.openSize.width, height: model.openSize.height, alignment: .top)
+    }
+}
+
+private struct MediaRow: View {
+    let nowPlaying: NowPlaying?
+
+    var body: some View {
+        HStack(spacing: 12) {
+            ArtworkView(image: nowPlaying?.artwork, side: 44, radius: 8)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(nowPlaying?.title ?? "Nada en reproducción")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white.opacity(nowPlaying == nil ? 0.5 : 0.95))
+                if let artist = nowPlaying?.artist, !artist.isEmpty {
+                    Text(artist)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.55))
+                }
+            }
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            HStack(spacing: 4) {
+                Button {} label: { Image(systemName: "backward.fill") }
+                    .buttonStyle(IconButtonStyle(size: 24, symbolSize: 11))
+                    .accessibilityLabel("Anterior")
+                Button {} label: { Image(systemName: nowPlaying?.isPlaying == true ? "pause.fill" : "play.fill") }
+                    .buttonStyle(IconButtonStyle(size: 28, symbolSize: 14))
+                    .accessibilityLabel(nowPlaying?.isPlaying == true ? "Pausar" : "Reproducir")
+                Button {} label: { Image(systemName: "forward.fill") }
+                    .buttonStyle(IconButtonStyle(size: 24, symbolSize: 11))
+                    .accessibilityLabel("Siguiente")
+            }
+            .disabled(nowPlaying == nil)
+        }
+        .frame(height: 44)
+    }
+}
+
+/// Lluvia y ruido marrón con su volumen. El motor de audio llega en el paso 3.
+private struct AmbientControls: View {
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Button {} label: { ChipLabel(symbol: "cloud.rain.fill", text: "Lluvia") }
+                Button {} label: { ChipLabel(symbol: "waveform", text: "Ruido marrón") }
+            }
+            .buttonStyle(ChipButtonStyle(isOn: false))
+            .frame(height: 22)
+
+            HStack(spacing: 8) {
+                Image(systemName: "speaker.fill")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.4))
+                ThinSlider(value: .constant(0.5))
+                    .accessibilityLabel("Volumen del sonido ambiental")
+                Image(systemName: "speaker.wave.3.fill")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.4))
+            }
+            .frame(height: 14)
+        }
+        .disabled(true)
+    }
+}
+
+/// Pomodoro. La lógica (FocusEngine) llega en el paso 3.
+private struct FocusPanel: View {
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Enfoque")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.5))
+                    Text("25:00")
+                        .font(.system(size: 26, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(.white.opacity(0.95))
+                }
+                Spacer(minLength: 0)
+                Button {} label: { Image(systemName: "arrow.counterclockwise") }
+                    .buttonStyle(IconButtonStyle(size: 24, symbolSize: 11))
+                    .accessibilityLabel("Reiniciar")
+                Button {} label: { Image(systemName: "play.fill") }
+                    .buttonStyle(IconButtonStyle(size: 28, symbolSize: 13, filled: true))
+                    .accessibilityLabel("Iniciar")
+            }
+            .frame(height: 44)
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 4) {
+                    ForEach(["25m", "50m", "5m"], id: \.self) { preset in
+                        Button {} label: { Text(preset).monospacedDigit() }
+                            .buttonStyle(ChipButtonStyle(isOn: preset == "25m"))
+                    }
+                }
+                .frame(height: 22)
+
+                HStack(spacing: 8) {
+                    Text("Auto-ambiente")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.55))
+                    Spacer(minLength: 0)
+                    MiniSwitch(isOn: .constant(false), label: "Auto-ambiente")
+                }
+                .frame(height: 14)
+            }
+        }
+        .disabled(true)
+    }
+}
+
+// MARK: - Piezas
+
+struct ArtworkView: View {
+    let image: NSImage?
+    let side: CGFloat
+    let radius: CGFloat
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        Group {
+            if let image {
+                Image(nsImage: image)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fill)
+            } else {
+                shape.fill(.white.opacity(0.08))
+                    .overlay {
+                        Image(systemName: "music.note")
+                            .font(.system(size: side * 0.4, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.3))
+                    }
+            }
+        }
+        .frame(width: side, height: side)
+        .clipShape(shape)
+        .accessibilityHidden(true)
+    }
+}
+
+private struct ChipLabel: View {
+    let symbol: String
+    let text: String
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: symbol).font(.system(size: 10, weight: .semibold))
+            Text(text)
+        }
+    }
+}
+
+/// Botón redondo de icono: área de pulsación generosa y respuesta discreta al pasar y pulsar.
+struct IconButtonStyle: ButtonStyle {
+    var size: CGFloat
+    var symbolSize: CGFloat
+    var filled = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        Styled(configuration: configuration, size: size, symbolSize: symbolSize, filled: filled)
+    }
+
+    private struct Styled: View {
+        let configuration: Configuration
+        let size: CGFloat
+        let symbolSize: CGFloat
+        let filled: Bool
+        @Environment(\.isEnabled) private var isEnabled
+        @StateObject private var hover = HoverState()
+
+        var body: some View {
+            configuration.label
+                .font(.system(size: symbolSize, weight: .semibold))
+                .foregroundStyle(filled ? Color.black : Color.white)
+                .frame(width: size, height: size)
+                .background {
+                    Circle().fill(filled ? Color.white : Color.white.opacity(hover.isOn ? 0.10 : 0))
+                }
+                .opacity(isEnabled ? (configuration.isPressed ? 0.7 : 0.95) : 0.3)
+                .scaleEffect(configuration.isPressed ? 0.92 : 1)
+                .contentShape(Circle())
+                .onHover { hover.isOn = $0 && isEnabled }
+                .animation(.easeOut(duration: 0.12), value: hover.isOn)
+                .animation(.easeOut(duration: 0.08), value: configuration.isPressed)
+        }
+    }
+}
+
+/// Píldora compacta para los sonidos ambientales y las duraciones del Pomodoro.
+struct ChipButtonStyle: ButtonStyle {
+    var isOn: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        Styled(configuration: configuration, isOn: isOn)
+    }
+
+    private struct Styled: View {
+        let configuration: Configuration
+        let isOn: Bool
+        @Environment(\.isEnabled) private var isEnabled
+        @StateObject private var hover = HoverState()
+
+        var body: some View {
+            configuration.label
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.white.opacity(isOn ? 0.95 : 0.7))
+                .padding(.horizontal, 8)
+                .frame(height: 22)
+                .background {
+                    Capsule().fill(.white.opacity(isOn ? 0.16 : (hover.isOn ? 0.10 : 0.06)))
+                }
+                .opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : 0.4)
+                .contentShape(Capsule())
+                .onHover { hover.isOn = $0 && isEnabled }
+                .animation(.easeOut(duration: 0.12), value: hover.isOn)
+                .animation(.easeOut(duration: 0.12), value: isOn)
+        }
+    }
+}
+
+/// Deslizador fino (pista de 3 pt) que encaja con el resto de la interfaz mejor que el de Aqua.
+struct ThinSlider: View {
+    @Binding var value: Double
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        GeometryReader { geo in
+            let width = geo.size.width
+            let x = CGFloat(min(max(value, 0), 1)) * width
+            ZStack(alignment: .leading) {
+                Capsule().fill(.white.opacity(0.14)).frame(height: 3)
+                Capsule().fill(.white.opacity(0.85)).frame(width: max(3, x), height: 3)
+                Circle().fill(.white)
+                    .frame(width: 10, height: 10)
+                    .offset(x: min(max(0, x - 5), width - 10))
+            }
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
+                guard width > 0 else { return }
+                value = Double(min(max(drag.location.x / width, 0), 1))
+            })
+        }
+        .opacity(isEnabled ? 1 : 0.4)
+        .accessibilityElement()
+        .accessibilityValue("\(Int((value * 100).rounded())) %")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: value = min(value + 0.1, 1)
+            case .decrement: value = max(value - 0.1, 0)
+            @unknown default: break
+            }
+        }
+    }
+}
+
+/// Interruptor dibujado en SwiftUI. El `Toggle(.switch)` nativo es un NSSwitch de AppKit:
+/// crearlo cada vez que se abre el notch cuesta un fotograma justo al empezar la animación.
+struct MiniSwitch: View {
+    @Binding var isOn: Bool
+    let label: String
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        Button { isOn.toggle() } label: {
+            ZStack(alignment: isOn ? .trailing : .leading) {
+                Capsule().fill(.white.opacity(isOn ? 0.85 : 0.16))
+                Circle()
+                    .fill(isOn ? Color.black : Color.white)
+                    .frame(width: 10, height: 10)
+                    .padding(2)
+            }
+            .frame(width: 24, height: 14)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .opacity(isEnabled ? 1 : 0.4)
+        .animation(.easeOut(duration: 0.15), value: isOn)
+        .accessibilityLabel(label)
+        .accessibilityValue(isOn ? "Activado" : "Desactivado")
+        .accessibilityAddTraits(.isToggle)
+    }
+}
+
+/// Estado de "ratón encima" de un botón. Va en un objeto observable y no en `@State`:
+/// con las Command Line Tools (sin Xcode) las macros de SwiftUI no están disponibles.
+final class HoverState: ObservableObject {
+    @Published var isOn = false
+}
