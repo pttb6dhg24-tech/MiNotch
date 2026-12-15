@@ -81,6 +81,7 @@ final class NotchController {
 
     private var moveMonitors: [Any] = []
     private var clickMonitor: Any?
+    private var localClickMonitor: Any?
     private var expandWork: DispatchWorkItem?
     private var collapseWork: DispatchWorkItem?
     /// Abierto con el atajo: no se cierra al no tener el ratón encima hasta que el ratón entre
@@ -160,7 +161,9 @@ final class NotchController {
     }
 
     private func overClosed(_ point: CGPoint) -> Bool { hits(point, size: model.closedSize) }
-    private func overOpen(_ point: CGPoint) -> Bool { hits(point, size: model.openSize, margin: 4) }
+    private func overOpen(_ point: CGPoint, margin: CGFloat = 4) -> Bool {
+        hits(point, size: model.openSize, margin: margin)
+    }
 
     // MARK: - Ratón
 
@@ -248,11 +251,23 @@ final class NotchController {
         ) { [weak self] _ in
             self?.setExpanded(false)
         }
+        // La ventana es algo mayor que el panel (margen para la sombra): un clic en ese margen
+        // le llega a ella y también cuenta como "fuera".
+        localClickMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown]
+        ) { [weak self] event in
+            guard let self, event.window === self.panel,
+                  !self.overOpen(NSEvent.mouseLocation, margin: 0) else { return event }
+            self.setExpanded(false)
+            return nil
+        }
     }
 
     private func removeClickMonitor() {
         if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
+        if let localClickMonitor { NSEvent.removeMonitor(localClickMonitor) }
         clickMonitor = nil
+        localClickMonitor = nil
     }
 
     // MARK: - Abrir y cerrar

@@ -1,0 +1,275 @@
+import AppKit
+import CoreAudio
+
+/// Duraciones del Pomodoro.
+enum FocusPreset: Int, CaseIterable, Identifiable {
+    case focus25 = 25, focus50 = 50, break5 = 5
+
+    var id: Int { rawValue }
+    var seconds: TimeInterval { TimeInterval(rawValue * 60) }
+    var isBreak: Bool { self == .break5 }
+    var label: String { "\(rawValue)m" }
+}
+
+/// Pomodoro y sonido ambiental, con la regla anti-biblioteca.
+///
+/// - El temporizador no late cada segundo salvo que el notch esté abierto (para ver los
+///   segundos). Cerrado solo hace falta mover la barra de 2 pt, y basta con cada 15 s. El
+///   final se programa aparte, con su fecha exacta.
+/// - "Auto-ambiente" viene desactivado. Aunque se active, al empezar un bloque de enfoque solo
+///   suena si la salida NO son los altavoces internos del Mac (en una biblioteca, nada debería
+///   sonar por sorpresa). Al terminar el Pomodoro no suena nada: solo un pulso visual.
+@MainActor
+final class FocusEngine {
+    private enum Keys {
+        static let autoAmbient = "autoAmbient"
+        static let lastSound = "lastAmbientSound"
+        static let volume = "ambientVolume"
+        static let preset = "focusPreset"
+    }
+
+    private let model: NotchModel
+    private let synth = AmbientSynth()
+    private let defaults = UserDefaults.standard
+
+    private var endDate: Date?
+    /// Segundos que quedaban al pausar.
+    private var pausedRemaining: TimeInterval?
+    private var tick: Timer?
+    private var finish: Timer?
+    private var panelOpen = false
+    /// Lo encendió el auto-ambiente: se apaga solo al acabar el bloque.
+    private var autoStarted: Set<AmbientSound> = []
+
+    init(model: NotchModel) {
+        self.model = model
+
+        let preset = FocusPreset(rawValue: defaults.integer(forKey: Keys.preset)) ?? .focus25
+        model.focusPreset = preset
+        model.focusRemaining = preset.seconds
+        model.autoAmbient = defaults.bool(forKey: Keys.autoAmbient) // falso si nunca se tocó
+        let volume = defaults.object(forKey: Keys.volume) as? Double ?? 0.5
+        model.ambientVolume = volume
+        synth.volume = volume
+
+        model.focusActions = FocusActions(
+            toggleRun: { [weak self] in self?.toggleRun() },
+            reset: { [weak self] in self?.reset() },
+            select: { [weak self] in self?.select($0) },
+            setAutoAmbient: { [weak self] in self?.setAutoAmbient($0) },
+            toggleSound: { [weak self] in self?.toggleSound($0) },
+            setVolume: { [weak self] in self?.setVolume($0) }
+        )
+    }
+
+    func shutdown() {
+        synth.stopAll()
+    }
+
+    func setPanelOpen(_ open: Bool) {
+        panelOpen = open
+        updateRemaining()
+        scheduleTick()
+    }
+
+    // MARK: - Pomodoro
+
+    private var isRunning: Bool { endDate != nil }
+
+    private func toggleRun() {
+        if let endDate {
+            // Pausa
+            pausedRemaining = max(0, endDate.timeIntervalSinceNow)
+            self.endDate = nil
+            finish?.invalidate()
+            finish = nil
+            model.focusRunning = false
+            scheduleTick()
+            publishProgress()
+        } else {
+            start()
+        }
+    }
+
+    private func start() {
+        let preset = model.focusPreset
+        let remaining = pausedRemaining ?? preset.seconds
+        let isFreshStart = pausedRemaining == nil
+        pausedRemaining = nil
+        endDate = Date().addingTimeInterval(remaining)
+        model.focusRunning = true
+
+        let timer = Timer(fire: endDate!, interval: 0, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.complete() }
+        }
+        timer.tolerance = 0.2
+        RunLoop.main.add(timer, forMode: .common)
+        finish = timer
+
+        if isFreshStart, !preset.isBreak, model.autoAmbient { autoStartAmbient() }
+        scheduleTick()
+        publishProgress()
+    }
+
+    private func reset() {
+        endDate = nil
+        pausedRemaining = nil
+        finish?.invalidate()
+        finish = nil
+        model.focusRunning = false
+        model.focusRemaining = model.focusPreset.seconds
+        stopAutoStartedAmbient()
+        scheduleTick()
+        publishProgress()
+    }
+
+    private func select(_ preset: FocusPreset) {
+        guard preset != model.focusPreset || !isRunning else { return }
+        model.focusPreset = preset
+        defaults.set(preset.rawValue, forKey: Keys.preset)
+        reset()
+    }
+
+    private func complete() {
+        reset()
+        // Final 100 % silencioso: un pulso en el borde del notch durante unos segundos.
+        model.focusPulse += 1
+        model.isPulsing = true
+        let pulse = model.focusPulse
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.4) { [weak self] in
+            guard let self, self.model.focusPulse == pulse else { return }
+            self.model.isPulsing = false
+        }
+    }
+
+    // MARK: - Latido
+
+    private func scheduleTick() {
+        tick?.invalidate()
+        tick = nil
+        guard isRunning else { return }
+        let interval: TimeInterval = panelOpen ? 1 : 15
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.updateRemaining()
+                self?.publishProgress()
+            }
+        }
+        timer.tolerance = panelOpen ? 0.05 : 2
+        RunLoop.main.add(timer, forMode: .common)
+        tick = timer
+    }
+
+    private func updateRemaining() {
+        if let endDate {
+            // Redondeo hacia arriba: 24:59.4 se lee 25:00 justo al empezar, como un reloj real.
+            model.focusRemaining = max(0, endDate.timeIntervalSinceNow.rounded(.up))
+        } else if let pausedRemaining {
+            model.focusRemaining = pausedRemaining.rounded(.up)
+        }
+    }
+
+    /// La barra inferior existe mientras hay un bloque empezado (corriendo o en pausa).
+    private func publishProgress() {
+        let total = model.focusPreset.seconds
+        let remaining: TimeInterval?
+        if let endDate { remaining = max(0, endDate.timeIntervalSinceNow) } else { remaining = pausedRemaining }
+        model.focusProgress = remaining.map { 1 - $0 / total }
+    }
+
+    // MARK: - Sonido ambiental
+
+    private func toggleSound(_ sound: AmbientSound) {
+        let on = !synth.isPlaying(sound)
+        synth.setPlaying(sound, on)
+        autoStarted.remove(sound) // el usuario manda a partir de ahora
+        if on { defaults.set(sound.rawValue, forKey: Keys.lastSound) }
+        model.ambientActive = synth.active
+    }
+
+    private func setVolume(_ volume: Double) {
+        synth.volume = volume
+        model.ambientVolume = volume
+        defaults.set(volume, forKey: Keys.volume)
+    }
+
+    private func setAutoAmbient(_ on: Bool) {
+        model.autoAmbient = on
+        defaults.set(on, forKey: Keys.autoAmbient)
+    }
+
+    private func autoStartAmbient() {
+        guard synth.active.isEmpty else { return } // ya suena algo elegido a mano
+        guard !OutputDevice.isBuiltInSpeaker() else { return } // regla anti-biblioteca
+        let sound = AmbientSound(rawValue: defaults.string(forKey: Keys.lastSound) ?? "") ?? .brown
+        synth.setPlaying(sound, true)
+        autoStarted.insert(sound)
+        model.ambientActive = synth.active
+    }
+
+    private func stopAutoStartedAmbient() {
+        for sound in autoStarted { synth.setPlaying(sound, false) }
+        autoStarted.removeAll()
+        model.ambientActive = synth.active
+    }
+}
+
+// MARK: - Salida de audio (CoreAudio)
+
+enum OutputDevice {
+    /// `true` si la salida predeterminada son los altavoces internos del Mac. En caso de duda
+    /// (no se puede leer el dispositivo) también devuelve `true`: mejor callar que sonar.
+    static func isBuiltInSpeaker() -> Bool {
+        guard let device = defaultOutput() else { return true }
+
+        var transport: UInt32 = 0
+        guard read(device, kAudioDevicePropertyTransportType, scope: kAudioObjectPropertyScopeGlobal, into: &transport)
+        else { return true }
+        // Bluetooth, USB, HDMI, AirPlay…: no son los altavoces del Mac.
+        guard transport == kAudioDeviceTransportTypeBuiltIn else { return false }
+
+        // Dispositivo integrado: puede ser el altavoz o la toma de auriculares. La fuente de
+        // datos lo distingue ('ispk' altavoz interno, 'hdpn' auriculares).
+        var source: UInt32 = 0
+        if read(device, kAudioDevicePropertyDataSource, scope: kAudioDevicePropertyScopeOutput, into: &source) {
+            return source != fourCC("hdpn")
+        }
+        // En Apple Silicon la toma de auriculares es un dispositivo aparte sin fuente de datos.
+        return !deviceName(device).localizedCaseInsensitiveContains("headphone")
+            && !deviceName(device).localizedCaseInsensitiveContains("auricular")
+    }
+
+    private static func defaultOutput() -> AudioDeviceID? {
+        var device = AudioDeviceID(0)
+        guard read(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice,
+                   scope: kAudioObjectPropertyScopeGlobal, into: &device), device != 0
+        else { return nil }
+        return device
+    }
+
+    private static func deviceName(_ device: AudioDeviceID) -> String {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioObjectPropertyName,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var name: Unmanaged<CFString>?
+        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &name) == noErr,
+              let value = name?.takeRetainedValue() else { return "" }
+        return value as String
+    }
+
+    private static func read(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector,
+                             scope: AudioObjectPropertyScope, into value: inout UInt32) -> Bool {
+        var address = AudioObjectPropertyAddress(mSelector: selector, mScope: scope,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        guard AudioObjectHasProperty(object, &address) else { return false }
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        return AudioObjectGetPropertyData(object, &address, 0, nil, &size, &value) == noErr
+    }
+
+    private static func fourCC(_ code: String) -> UInt32 {
+        code.utf8.reduce(0) { ($0 << 8) | UInt32($1) }
+    }
+}
