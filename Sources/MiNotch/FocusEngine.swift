@@ -228,6 +228,7 @@ final class FocusEngine {
         let remaining: TimeInterval?
         if let endDate { remaining = max(0, endDate.timeIntervalSinceNow) } else { remaining = pausedRemaining }
         model.focusProgress = remaining.map { 1 - $0 / total }
+        if model.focusEndDate != endDate { model.focusEndDate = endDate }
     }
 
     // MARK: - Sonido ambiental

@@ -6,6 +6,15 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Sin publicar]
 
+### Añadido
+- Las barras de la música se mueven mientras suena, del color de la carátula, como en el iPhone; en pausa se quedan como puntos. Con «Reducir movimiento», quietas.
+- El anillo del Pomodoro avanza de forma continua en lugar de a saltos de un minuto.
+
+### Cambiado
+- Cuando no queda nada que enseñar, las alas se recogen dentro del notch y el contenido se encoge y se desenfoca antes de desaparecer; al aparecer, al revés. Antes se esfumaba de golpe.
+- Al pausar la música, sigue en el notch 8 segundos antes de recogerse: pausar y reanudar ya no lo hace desaparecer y volver. Si se había ocultado todo con el gesto, sigue oculto.
+- Las dos animaciones las ejecuta Core Animation en el servidor de ventanas: la app no trabaja en cada fotograma. Las barras van a 30 fotogramas por segundo y el anillo a unos pocos.
+
 ## [0.2.0] - 2026-12-15
 
 ### Añadido

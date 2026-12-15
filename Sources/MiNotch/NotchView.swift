@@ -59,9 +59,10 @@ struct NotchView: View {
                     .offset(x: stretch / 2)
             }
         }
-        // Visible u oculta de golpe: si la opacidad siguiera al muelle, el negro se vería
-        // translúcido mientras crece o se recoge.
-        .animation(nil) { $0.opacity(model.isIdle ? 0 : 1) }
+        // Aparece de golpe (si la opacidad siguiera al muelle, el negro se vería translúcido
+        // mientras crece). Al quedarse sin nada, primero las alas se recogen dentro del notch y
+        // solo entonces se desvanece: ya no se ve más que el propio notch.
+        .animation(model.isIdle ? NotchMetrics.retractFade : nil) { $0.opacity(model.isIdle ? 0 : 1) }
         .frame(width: model.canvasSize.width, height: model.canvasSize.height, alignment: .top)
         .animation(NotchMetrics.spring, value: expanded)
         .animation(NotchMetrics.spring, value: model.compactLayout)
@@ -77,6 +78,7 @@ struct NotchView: View {
 /// - Las dos: carátula a la izquierda y anillo con los minutos a la derecha.
 private struct ClosedContent: View {
     let model: NotchModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let layout = model.compactLayout
@@ -89,7 +91,15 @@ private struct ClosedContent: View {
                 .frame(width: wing)
         }
         .id(layout)
-        .transition(.opacity.animation(.easeOut(duration: 0.15)))
+        // Como la isla del iPhone: lo que sale se encoge hacia el centro y se desenfoca; lo
+        // que entra, al revés, un instante después de que las alas empiecen a abrirse.
+        // Con «Reducir movimiento», solo un fundido.
+        .transition(reduceMotion ? AnyTransition.opacity.animation(.easeOut(duration: 0.15)) : .asymmetric(
+            insertion: .modifier(active: Absorb(amount: 1), identity: Absorb(amount: 0))
+                .animation(.easeOut(duration: 0.22).delay(0.06)),
+            removal: .modifier(active: Absorb(amount: 1), identity: Absorb(amount: 0))
+                .animation(.easeIn(duration: 0.16))
+        ))
         // Fuera de la identidad: la vista que sale y la que entra se mueven juntas.
         // Sigue al arrastre con resistencia; la silueta se estira lo mismo (ver NotchView).
         .offset(x: model.dragOffset)
@@ -123,7 +133,7 @@ private struct ClosedContent: View {
     private func trailing(_ layout: CompactLayout) -> some View {
         switch layout {
         case .media:
-            PlaybackIndicator(isPlaying: model.nowPlaying?.isPlaying == true)
+            PlaybackIndicator(nowPlaying: model.nowPlaying)
         case .timer:
             CompactTime(model: model)
         case .both:
@@ -134,21 +144,38 @@ private struct ClosedContent: View {
     }
 }
 
-/// Indicador estático: sin animación continua para no gastar CPU mientras suena algo.
+/// Encogido, desenfocado y transparente (`amount` 1) o normal (0): cómo entra y sale el
+/// contenido del notch cerrado.
+private struct Absorb: ViewModifier {
+    let amount: CGFloat
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(1 - 0.25 * amount)
+            .blur(radius: 3 * amount)
+            .opacity(1 - amount)
+    }
+}
+
+/// Barras que bailan mientras suena algo, del color de la carátula; en pausa, puntos quietos.
+/// Las anima Core Animation: la app no trabaja por fotograma (ver LiveIndicators.swift).
 private struct PlaybackIndicator: View {
-    let isPlaying: Bool
+    let nowPlaying: NowPlaying?
 
     var body: some View {
-        Image(systemName: isPlaying ? "waveform" : "pause.fill")
-            .font(.system(size: isPlaying ? 12 : 9, weight: .semibold))
-            .foregroundStyle(.white.opacity(isPlaying ? 0.85 : 0.5))
-            .accessibilityLabel(isPlaying ? "Reproduciendo" : "En pausa")
+        EqualizerBars(
+            isPlaying: nowPlaying?.isPlaying == true,
+            color: ArtworkTint.color(for: nowPlaying?.artwork)
+        )
     }
 }
 
 extension FocusPreset {
     /// Naranja para concentrarse, verde para el descanso: el mismo código que el reloj de Apple.
-    var tint: Color { isBreak ? Color(red: 0.19, green: 0.82, blue: 0.35) : Color(red: 1.0, green: 0.62, blue: 0.04) }
+    var tint: Color { Color(nsColor: nsTint) }
+    var nsTint: NSColor {
+        isBreak ? NSColor(srgbRed: 0.19, green: 0.82, blue: 0.35, alpha: 1) : NSColor(srgbRed: 1.0, green: 0.62, blue: 0.04, alpha: 1)
+    }
 }
 
 /// Minutos que quedan ("24m"); el último minuto, en segundos ("0:42").
@@ -172,12 +199,14 @@ private struct TimerRing: View {
         let total = max(0, Int(model.focusRemaining))
 
         ZStack {
-            Circle().stroke(.white.opacity(0.16), lineWidth: 2)
-            Circle()
-                .trim(from: 0, to: progress)
-                .stroke(tint.opacity(paused ? 0.45 : 1), style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-                .animation(.easeOut(duration: 0.4), value: progress)
+            // Avanza de forma continua mientras corre; en pausa, quieto y más apagado.
+            FocusRing(
+                progress: progress,
+                endDate: pulsing ? nil : model.focusEndDate,
+                total: model.focusPreset.seconds,
+                color: model.focusPreset.nsTint.withAlphaComponent(paused ? 0.45 : 1),
+                side: side
+            )
             if pulsing && showsMinutes {
                 Image(systemName: "checkmark")
                     .font(.system(size: 8, weight: .bold))
