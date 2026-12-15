@@ -21,7 +21,7 @@
   <img src="docs/captura.png" width="648" alt="MiNotch desplegado: canción, volumen, sonido ambiental y Pomodoro">
 </p>
 
-Utilidad nativa para el notch de los MacBook. En reposo no se ve: el notch sigue siendo el notch. Cuando algo suena o corre un Pomodoro, le salen dos alas pequeñas, como la Dynamic Island del iPhone. Al pasar el ratón por encima crece un poco para avisar de que reacciona; con un clic (o ⌥Espacio) se despliega con los controles de reproducción, el volumen del Mac, dos sonidos ambientales sintetizados en tiempo real y un temporizador Pomodoro.
+Utilidad nativa para el notch de los MacBook. En reposo no se ve: el notch sigue siendo el notch. Cuando algo suena o corre un Pomodoro, le salen dos alas pequeñas, como la Dynamic Island del iPhone. Al pasar el ratón por encima se hace un poco más grande, con un contorno y una barra de agarre, para avisar de que reacciona; con un clic (o ⌥Espacio) se despliega con los controles de reproducción, el volumen del Mac, dos sonidos ambientales sintetizados en tiempo real y un temporizador Pomodoro.
 
 ## Índice
 
@@ -149,7 +149,7 @@ La ventana mide siempre lo mismo que el estado desplegado y la animación ocurre
 
 ### El ratón
 
-Cerrado, la ventana tiene `ignoresMouseEvents = true`: cualquier clic pasa a lo que haya debajo. Para saber si el cursor llega al notch se usa un monitor global de movimiento del ratón, que solo despierta a la app cuando el ratón se mueve y hace una comprobación de rectángulo. Con el cursor sobre el notch, este crece 6 puntos por lado y la ventana empieza a recibir el ratón, solo en esa zona: un clic lo despliega y el gesto lateral llega a MiNotch en lugar de a la app de debajo. Al salir, vuelve a dejarlo pasar todo.
+Cerrado, la ventana tiene `ignoresMouseEvents = true`: cualquier clic pasa a lo que haya debajo. Para saber si el cursor llega al notch se usa un monitor global de movimiento del ratón, que solo despierta a la app cuando el ratón se mueve y hace una comprobación de rectángulo. Con el cursor sobre el notch, este crece (12 puntos por lado y 6 hacia abajo, con un contorno fino y una pequeña barra de agarre, para que se note que se puede pulsar incluso sobre una barra de menús oscura) y la ventana empieza a recibir el ratón, solo en esa zona: un clic lo despliega y el gesto lateral llega a MiNotch en lugar de a la app de debajo. Al salir, vuelve a dejarlo pasar todo.
 
 Abrir con un clic, y no al pasar el ratón, es lo que deja sitio al gesto: si el panel se abriera solo, el gesto casi nunca llegaría a tiempo. Quien prefiera abrir al pasar el ratón puede activarlo en el menú; entonces se despliega tras 0,15 s con el cursor encima.
 

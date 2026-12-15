@@ -166,8 +166,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ("cerrado-ambos", false, true, true, false),
             ("cerrado-fin", false, false, false, true),
             ("abierto", true, true, true, false),
+            ("raton-reposo", false, false, false, false),
+            ("raton-musica", false, true, false, false),
         ]
         for (name, expanded, music, timer, pulse) in states {
+            model.isPeeking = name.hasPrefix("raton")
             model.isExpanded = expanded
             model.nowPlaying = playing.map { NowPlaying(title: $0.title, artist: $0.artist, artwork: $0.artwork, isPlaying: music) }
             model.focusProgress = timer ? 0.42 : nil

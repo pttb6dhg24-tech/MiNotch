@@ -12,7 +12,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - Vista compacta en reposo, como la Dynamic Island: carátula e indicador con música; anillo de progreso y minutos que quedan con un Pomodoro; carátula y anillo con los minutos con las dos cosas.
 - Gesto lateral con dos dedos sobre el notch para elegir qué se ve en reposo: todo, solo la música, solo el Pomodoro o nada.
 - Opción «Ocultar en pantalla completa» (pantalla completa de macOS), activada de serie.
-- Al pasar el ratón el notch crece un poco para avisar de que reacciona; un clic lo despliega.
+- Al pasar el ratón el notch crece hacia los lados y un poco hacia abajo, con un contorno fino y una barra de agarre, para avisar de que reacciona; un clic lo despliega.
 - Opción «Abrir al pasar el ratón», desactivada de serie, para recuperar la apertura de la 0.1.0.
 
 ### Cambiado
