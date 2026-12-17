@@ -3,25 +3,41 @@ import AppKit
 /// Lo que suena en cualquier app que no sea Música: YouTube en el navegador, Spotify, pódcast…
 ///
 /// macOS no tiene API pública para esto y el framework privado MediaRemote solo responde a
-/// procesos firmados por Apple. Por eso la lectura pasa por `/usr/bin/osascript`, que sí lo
-/// está: un único proceso auxiliar que vive mientras vive MiNotch, consulta cada 1 o 3 s y solo
-/// escribe una línea cuando algo cambia. La miniatura llega por `/usr/bin/perl` (ver
-/// `NowPlayingAdapter`). Si Apple cerrase esta vía, Música seguiría funcionando.
+/// procesos firmados por Apple. Por eso la lectura pasa por un único proceso auxiliar firmado
+/// por Apple que vive mientras vive MiNotch y solo escribe una línea cuando algo cambia:
+///
+/// - Lo normal: `/usr/bin/perl` con `NowPlayingAdapter` cargado (`mn_stream`), que escucha los
+///   avisos de MediaRemote. Al pausar en el navegador se sabe en unas décimas de segundo, y
+///   mientras nada cambia no trabaja.
+/// - Si esa vía no está (falta la biblioteca o la función de avisos de MediaRemote) o se cae
+///   dos veces seguidas: `/usr/bin/osascript`, que pregunta cada 1 s con el notch abierto y
+///   cada 3 s cerrado.
+///
+/// La miniatura llega también por `perl` (`mn_artwork`). Si Apple cerrase estas vías, Música
+/// seguiría funcionando.
 @MainActor
 final class UniversalNowPlaying {
     /// Se llama en el hilo principal. `nil` = no suena nada fuera de Música.
     var onChange: ((MediaTrack?) -> Void)?
 
-    /// Segundos entre consultas. Se comunica al proceso auxiliar a través de un archivo
-    /// diminuto que lee en cada vuelta, sin reiniciarlo.
+    /// Segundos entre consultas, solo para la vía de respaldo: se le comunica a través de un
+    /// archivo diminuto que lee en cada vuelta, sin reiniciarlo. Con la vía de avisos, al abrir
+    /// el notch se vuelve a leer por si acaso.
     var interval: Int = 3 {
         didSet {
             guard interval != oldValue else { return }
             try? "\(interval)".write(to: Self.intervalFile, atomically: true, encoding: .utf8)
+            if interval < oldValue { refresh() }
         }
     }
 
     private var process: Process?
+    /// Entrada del proceso de avisos: una línea pide releer; al cerrarse, termina.
+    private var streamInput: FileHandle?
+    /// La vía de avisos no funciona en este Mac: se usa la consulta periódica.
+    private var streamUnavailable = false
+    /// Caídas seguidas del proceso de avisos; a la segunda se pasa a preguntar.
+    private var streamCrashes = 0
     private var buffer = Data()
     private var stopped = false
 
@@ -78,6 +94,9 @@ final class UniversalNowPlaying {
     // MARK: - Ciclo de vida
 
     func start() {
+        // Escribir en la entrada de un proceso auxiliar que acaba de morir enviaría SIGPIPE y
+        // cerraría MiNotch; ignorada, la escritura solo falla.
+        signal(SIGPIPE, SIG_IGN)
         stopped = false
         try? "\(interval)".write(to: Self.intervalFile, atomically: true, encoding: .utf8)
         launch()
@@ -88,26 +107,61 @@ final class UniversalNowPlaying {
         process?.terminationHandler = nil
         process?.terminate()
         process = nil
+        try? streamInput?.close()
+        streamInput = nil
+    }
+
+    /// Vuelve a leer lo que suena (al abrir el notch, al despertar). Solo con la vía de avisos:
+    /// la de respaldo ya pregunta sola.
+    func refresh() {
+        guard let streamInput, process?.isRunning == true else { return }
+        try? streamInput.write(contentsOf: Data("\n".utf8))
     }
 
     private func launch() {
-        guard !stopped, FileManager.default.isExecutableFile(atPath: Self.osascript.path) else { return }
+        guard !stopped else { return }
         let p = Process()
-        p.executableURL = Self.osascript
-        p.arguments = ["-l", "JavaScript", "-e", Self.monitorScript]
+        let streaming: Bool
+        if !streamUnavailable, let adapter = Self.adapterURL,
+           FileManager.default.isExecutableFile(atPath: Self.perl.path) {
+            streaming = true
+            p.executableURL = Self.perl
+            p.arguments = ["-e", Self.perlLoader(symbol: "mn_stream"), adapter.path]
+        } else if FileManager.default.isExecutableFile(atPath: Self.osascript.path) {
+            streaming = false
+            p.executableURL = Self.osascript
+            p.arguments = ["-l", "JavaScript", "-e", Self.monitorScript]
+        } else {
+            return
+        }
         let pipe = Pipe()
         p.standardOutput = pipe
         p.standardError = FileHandle.nullDevice
+        // El proceso de avisos termina cuando se cierra su entrada, también si MiNotch muere.
+        let input = Pipe()
+        p.standardInput = streaming ? input : FileHandle.nullDevice
         pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
             guard !data.isEmpty else { handle.readabilityHandler = nil; return }
             Task { @MainActor in self?.consume(data) }
         }
-        p.terminationHandler = { [weak self] _ in
-            // Si se cae se reintenta con calma; si la vía ya no existe, no se insiste en bucle.
+        p.terminationHandler = { [weak self] ended in
+            let unavailable = streaming && ended.terminationReason == .exit
+                && Self.streamUnavailableCodes.contains(ended.terminationStatus)
+            let crashed = streaming && ended.terminationReason == .uncaughtSignal
             Task { @MainActor in
-                try? await Task.sleep(for: .seconds(30))
                 guard let self, !self.stopped else { return }
+                self.streamInput = nil
+                if crashed { self.streamCrashes += 1 }
+                if unavailable || self.streamCrashes >= 2 {
+                    // Sin avisos en este Mac: se pasa a preguntar, sin esperar.
+                    self.streamUnavailable = true
+                    self.launch()
+                    return
+                }
+                // Si se cae se reintenta con calma; si la vía ya no existe, no se insiste en bucle.
+                try? await Task.sleep(for: .seconds(30))
+                guard !self.stopped else { return }
                 self.onChange?(nil)
                 self.launch()
             }
@@ -115,12 +169,22 @@ final class UniversalNowPlaying {
         do {
             try p.run()
             process = p
+            streamInput = streaming ? input.fileHandleForWriting : nil
         } catch {
             process = nil
+            if streaming {
+                streamUnavailable = true
+                launch()
+            }
         }
     }
 
+    /// Salidas de `mn_stream` que significan «esta vía no sirve aquí»: MediaRemote sin avisos
+    /// (2), o perl sin poder cargar la biblioteca (5) o encontrar la función (6).
+    nonisolated private static let streamUnavailableCodes: Set<Int32> = [2, 5, 6]
+
     private func consume(_ data: Data) {
+        streamCrashes = 0 // el proceso funciona: las caídas cuentan solo si son seguidas
         buffer.append(data)
         while let newline = buffer.firstIndex(of: 0x0A) {
             let line = buffer.subdata(in: buffer.startIndex..<newline)
@@ -172,13 +236,16 @@ final class UniversalNowPlaying {
     // MARK: - Miniatura
 
     nonisolated private static let perl = URL(fileURLWithPath: "/usr/bin/perl")
-    nonisolated private static let perlLoader = """
+    /// Carga la biblioteca dentro de perl y llama a `symbol` (`mn_artwork` o `mn_stream`).
+    nonisolated private static func perlLoader(symbol: String) -> String {
+        """
         use DynaLoader;
         my $lib = DynaLoader::dl_load_file($ARGV[0], 0) or exit 5;
-        my $sym = DynaLoader::dl_find_symbol($lib, "mn_artwork") or exit 6;
-        DynaLoader::dl_install_xsub("main::mn_artwork", $sym);
-        &main::mn_artwork();
+        my $sym = DynaLoader::dl_find_symbol($lib, "\(symbol)") or exit 6;
+        DynaLoader::dl_install_xsub("main::\(symbol)", $sym);
+        &main::\(symbol)();
         """
+    }
 
     /// En la app empaquetada la biblioteca está en Contents/Frameworks; con `swift run`, junto
     /// al ejecutable.
@@ -199,7 +266,7 @@ final class UniversalNowPlaying {
         DispatchQueue.global(qos: .userInitiated).async {
             let p = Process()
             p.executableURL = perl
-            p.arguments = ["-e", perlLoader, adapter.path]
+            p.arguments = ["-e", perlLoader(symbol: "mn_artwork"), adapter.path]
             let pipe = Pipe()
             p.standardOutput = pipe
             p.standardError = FileHandle.nullDevice

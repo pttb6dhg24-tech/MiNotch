@@ -105,7 +105,7 @@ final class NotchController {
     /// Se cerró con el atajo teniendo el cursor encima: el paso del ratón no reabre hasta salir.
     private var hoverSuppressed = false
 
-    /// Avisa al abrir y cerrar (el motor multimedia ajusta su frecuencia de consulta).
+    /// Avisa al abrir y cerrar (el motor multimedia relee lo que suena al abrir).
     var onExpandedChange: ((Bool) -> Void)?
 
     init(model: NotchModel) {
