@@ -6,6 +6,9 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Sin publicar]
 
+### Corregido
+- Con lo que suena fuera de Música (el navegador, Spotify…), al pausar las barras seguían moviéndose hasta 3 segundos: MiNotch preguntaba qué sonaba cada 3 s con el notch cerrado. Ahora el proceso auxiliar escucha los avisos del sistema y el notch se entera en unas décimas de segundo (medido: 0,28 s desde la orden). Mientras nada cambia no trabaja. Si esa vía no está disponible o se cae dos veces seguidas, MiNotch vuelve a preguntar cada pocos segundos como antes.
+
 ## [0.3.0] - 2026-12-15
 
 ### Añadido

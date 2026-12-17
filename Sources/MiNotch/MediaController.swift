@@ -31,7 +31,8 @@ enum MediaCommand {
 ///   entre 90 y 230 ms), así que esa espera no basta por sí sola (ver `PendingPlayback`). Solo
 ///   se le pregunta por AppleScript (carátula, estado inicial) si ya está abierta: nunca se lanza.
 /// - Resto (YouTube en el navegador, Spotify, pódcast…): canal universal de solo lectura,
-///   `UniversalNowPlaying`, que consulta cada 3 s con el notch cerrado y cada 1 s abierto.
+///   `UniversalNowPlaying`, que escucha los avisos de MediaRemote (si no puede, pregunta cada
+///   3 s con el notch cerrado y cada 1 s abierto).
 @MainActor
 final class MediaController {
     private static let musicNote = Notification.Name("com.apple.Music.playerInfo")
@@ -79,9 +80,9 @@ final class MediaController {
     private static let musicRetryDelay: TimeInterval = 1
     private var pendingPlayback: PendingPlayback?
     private var pendingTimeout: DispatchWorkItem?
-    /// Margen para la confirmación. Música confirma en menos de medio segundo; el canal
-    /// universal consulta cada 3 s con el notch cerrado, así que necesita algo más. Si no
-    /// llega, se muestra lo último que dijo la fuente.
+    /// Margen para la confirmación. Música y el canal universal confirman en menos de medio
+    /// segundo; la vía de respaldo del canal universal pregunta cada 3 s con el notch cerrado,
+    /// así que se deja margen. Si no llega, se muestra lo último que dijo la fuente.
     private static let confirmTimeout: TimeInterval = 5
 
     private var pendingMusicInfo: [AnyHashable: Any]?
@@ -114,7 +115,10 @@ final class MediaController {
         observers.append(workspace.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refreshMusic() }
+            MainActor.assumeIsolated {
+                self?.refreshMusic()
+                self?.universal.refresh()
+            }
         })
 
         universal.onChange = { [weak self] track in
@@ -136,7 +140,8 @@ final class MediaController {
         universal.stop()
     }
 
-    /// Con el notch abierto se consulta más a menudo; cerrado se ahorra batería.
+    /// Al abrir el notch se relee lo que suena; la vía de respaldo, además, pregunta más a
+    /// menudo con el notch abierto y menos cerrado, para ahorrar batería.
     func setPanelOpen(_ open: Bool) {
         universal.interval = open ? 1 : 3
     }
